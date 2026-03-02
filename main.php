@@ -141,12 +141,7 @@ class website{
         }
 
         if($copyfiles){
-            cmd::run('robocopy packages\\website\\files\\webfiles.zip "' . $dir . '\\website" /e /v');
-            cmd::run('robocopy packages\\website\\files\\webfiles-local.zip "' . $dir . '\\localfiles" /e /v');
-            cmd::run('robocopy packages\\website\\files\\webfiles-data.zip "' . $dir . '\\localdata" /e /v');
-            cmd::run('robocopy packages\\website\\files\\webfiles-files.zip "' . $filesdir . '" /e /v');
-
-            if(!is_dir($dir . '\\website') || !is_dir($dir . '\\localfiles') || !is_dir($dir . '\\localdata') || !is_dir($filesdir)){
+            if(!self::copyFiles($dir, $filesdir)){
                 mklog(2, 'Failed to copy some site files');
                 return false;
             }
@@ -235,9 +230,10 @@ class website{
         echo "\n  Communicator may have to be restarted if it contains outdated code.\n\n";
 
         mklog(1, 'Copying site files for site ' . $siteId);
-        cmd::run('robocopy packages\\website\\files\\webfiles.zip "' . $settings['path'] . '\\website" /e /v /mir');
-        cmd::run('robocopy packages\\website\\files\\webfiles-local.zip "' . $settings['path'] . '\\localfiles" /e /v /mir');
-        cmd::run('robocopy packages\\website\\files\\webfiles-files.zip "' . $settings['filesdir'] . '" /e /v');
+        if(!self::copyFiles($settings['path'], $settings['filesdir'], true)){
+            mklog(2, 'Failed to copy some site files');
+            return false;
+        }
 
         //Hard code location to settings file into website global stuff
         if(!apachemgr::setConfDirective($settings['path'].'/localfiles/global.php', '$settingsFile = ', '"'.str_replace("\\","\\\\", $settings['path'].'\\localdata\\settings.json').'";')){
@@ -250,6 +246,51 @@ class website{
     public static function removeSite(int $siteId):bool{
         self::stopSite($siteId);
         return settings::unset('sites/' . $siteId);
+    }
+    private static function copyFiles(string $webDir, ?string $filesDir=null, bool $update=false):bool{
+        $zips = [
+            "webfiles"       => "website",
+            "webfiles-local" => "localfiles",
+            "webfiles-data"  => "localdata",
+            "webfiles-files" => "website/files"
+        ];
+
+        foreach($zips as $zipPath => $dest){
+
+            if($update && $dest === "localdata"){
+                continue;
+            }
+
+            if($dest === "website/files" && is_string($filesDir)){
+                $dest = $filesDir;
+            }
+            else{
+                $dest = $webDir . $dest;
+            }
+
+            $zip = new ZipArchive;
+            $result = $zip->open('packages\\website\\files\\' . $zipPath . '.zip');
+
+            if($result !== true){
+                mklog(2, 'Failed to open zip file ' . $zipPath);
+                return false;
+            }
+
+            if($update && ($dest === "website" || $dest === "localfiles")){
+                if(!cmd::run("rmdir /s /q " . escapeshellarg($dest))){
+                    mklog(1, "Failed to clean destination before upgrade");
+                }
+            }
+
+            if(!$zip->extractTo($dest)){
+                mklog(2, 'Failed to extract contents from zip file to ' . $dest);
+                return false;
+            }
+
+            $zip->close();
+        }
+
+        return true;
     }
     //Hoster
     public static function sendCommand(string $action, array $sites=[], array $servers=[]):array|false{

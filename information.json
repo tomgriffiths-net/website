@@ -1,14 +1,14 @@
 {
     "id_name": "website",
-    "version": 35,
+    "version": 36,
     "author": "tom",
     "name": "Website (Dev)",
     "description": "",
     "dependencies": {
         "apachemgr": 4,
         "communicator": 7,
-        "communicator_client": 7,
-        "communicator_server": 12,
+        "communicator_client": 9,
+        "communicator_server": 15,
         "mysql": 1,
         "network": 1,
         "settings": 2
