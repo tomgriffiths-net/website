@@ -265,7 +265,7 @@ class website{
                 $dest = $filesDir;
             }
             else{
-                $dest = $webDir . $dest;
+                $dest = $webDir . "\\" . $dest;
             }
 
             $zip = new ZipArchive;
