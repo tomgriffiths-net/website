@@ -724,18 +724,20 @@ class website{
                 continue;
             }
 
+            $templogsDir = $logCollector['tempdir'] . "\\logs";
+
             if(!files::ensureFolder($logCollector['logsdir'])){
                 mklog(2, 'Failed to create directory ' . $logCollector['logsdir']);
                 continue;
             }
-            if(!files::ensureFolder($logCollector['tempdir'])){
-                mklog(2, 'Failed to create directory ' . $logCollector['tempdir']);
+            if(!files::ensureFolder($templogsDir)){
+                mklog(2, 'Failed to create directory ' . $templogsDir);
                 continue;
             }
 
-            $templogs = glob($logCollector['tempdir'] . "\\*.txt");
+            $templogs = glob($templogsDir . "\\*.txt");
             if(!is_array($templogs)){
-                mklog(2, 'Failed to get list of files from ' . $logCollector['tempdir']);
+                mklog(2, 'Failed to get list of files from ' . $templogsDir);
                 continue;
             }
 
