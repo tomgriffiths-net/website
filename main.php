@@ -1,8 +1,9 @@
 <?php
 class website{
-    private static $apacheProcs = [];
+    // Apache server ids this hoster started (or found already running), id => true.
+    private static $apacheServers = [];
     private static $logCollectors = [];
-    private static $mysqls = [];
+
     public static function init():void{
         $defaultSettings = [
             'autoStartSites'  => [],
@@ -13,131 +14,103 @@ class website{
         foreach($defaultSettings as $settingName => $settingValue){
             settings::set($settingName, $settingValue, false);
         }
+
+        self::removeMysqlServers();
     }
     public static function command($line):void{
-        $lines = explode(" ",$line);
-        if($lines[0] === "start" || $lines[0] === "stop"){
-            if(isset($lines[1])){
-                $siteId = intval($lines[1]);
-                if(settings::isset('sites/' . $siteId)){
-                    if($lines[0] === "start"){
-                        self::startSite($siteId);
-                    }
-                    elseif($lines[0] === "stop"){
-                        self::stopSite($siteId);
-                    }
-                }
-                else{
-                    echo "Unknown site id!\n";
-                }
+        $lines = explode(" ", trim($line));
+        if($lines[0] === "start" || $lines[0] === "stop" || $lines[0] === "update"){
+            if(!isset($lines[1])){
+                echo "No site id provided!\n";
+                return;
+            }
+            $siteId = intval($lines[1]);
+            if(!settings::isset('sites/' . $siteId)){
+                echo "Unknown site id!\n";
+                return;
+            }
+
+            if($lines[0] === "start"){
+                self::startSite($siteId);
+            }
+            elseif($lines[0] === "stop"){
+                self::stopSite($siteId);
             }
             else{
-                echo "No site id provided!\n";
+                self::updateSite($siteId);
             }
         }
         elseif($lines[0] === "list"){
-            $columnTitles = array("Site ID"=>7,"Name"=>15,"Path"=>50,"Servers"=>30);
-            $rowsData = array();
-            $i = 0;
-            $sites = self::listSites();
-            if(is_array($sites)){
-                foreach($sites as $siteId => $siteData){
-                    $rowsData[$i][] = $siteId;
-                    $rowsData[$i][] = $siteData['name'];
-                    $rowsData[$i][] = $siteData['path'];
-                    $str = "";
-                    foreach($siteData['servers'] as $server){
-                        $str .= $server['type'];
-                        if($server['type'] === "apache"){
-                            $str .= "(" . $server['apacheIndex'] . ")";
-                        }
-                        else{
-                            $str .= "(" . $server['mysqlIndex'] . ")";
-                        }
-                        $str .= ", ";
+            $columnTitles = ["Site ID"=>7, "Name"=>15, "Path"=>50, "Servers"=>30];
+            $rowsData = [];
+            foreach(self::listSites() as $siteId => $siteData){
+                $servers = [];
+                foreach($siteData['servers'] ?? [] as $server){
+                    if(($server['type'] ?? '') === "apache"){
+                        $servers[] = "apache(" . $server['apacheIndex'] . ")";
                     }
-                    $str = substr($str,0,-2);
-                    $rowsData[$i][] = $str;
-                    $i++;
                 }
-                echo commandline_list::table($columnTitles,$rowsData);
+                if(!empty($siteData['logsCollector'])){
+                    $servers[] = "logs";
+                }
+                $rowsData[] = [$siteId, $siteData['name'] ?? '', $siteData['path'] ?? '', implode(", ", $servers)];
             }
-            else{
-                echo "Failed to read sites list\n";
-            }
+            echo commandline_list::table($columnTitles, $rowsData);
         }
         elseif($lines[0] === "create"){
             if(is_dir("mywebsite")){
-                mklog(2, "Unable to create default site as is has allready been created");
+                mklog(2, "Unable to create default site as is has already been created");
                 return;
             }
 
-            passwordCreation:
-            echo "Please enter a password for the website:\n";
-            $password = user_input::await();
-            echo "Repeat:\n";
-            $password2 = user_input::await();
-            if($password !== $password2){
+            while(true){
+                echo "Please enter a password for the website:\n";
+                $password = user_input::await();
+                echo "Repeat:\n";
+                $password2 = user_input::await();
+                if($password === $password2 && is_string($password) && $password !== ""){
+                    break;
+                }
                 echo "Passwords do not match!\n";
-                goto passwordCreation;
             }
 
-            $siteid = self::newSite(false,false,false,false,false,false,true,"MySite",$password);
+            $siteid = self::newSite(false, false, false, false, false, false, true, "MySite", $password);
 
             if(!is_int($siteid)){
-                mklog(2,'Failed to get valid site id');
+                mklog(2, 'Failed to create the site');
                 return;
             }
 
-            echo "Site ID: " . $siteid . "\n";
-        }
-        elseif($lines[0] === "update"){
-            if(isset($lines[1])){
-                $siteId = intval($lines[1]);
-                if(settings::isset('sites/' . $siteId)){
-                    self::updateSite($siteId);
-                }
-                else{
-                    echo "Unknown site id!\n";
-                }
-            }
-            else{
-                echo "No site id provided!\n";
-            }
+            echo "Site ID: " . $siteid . ", it runs on port " . apachemgr::getServerPort(self::listSites()[$siteid]['servers'][0]['apacheIndex']) . "\n";
         }
         else{
             echo "Unknown command!\n";
         }
     }
     //Actions
+    /**
+     * Creates a new website with its files in place and an apache server for it.
+     *
+     * @return integer|false The site id on success or false on failure.
+     */
     public static function newSite(string|false $apacheRoot=false, string|false $directory=false, string|false $filesurl=false, string|false $filesdir=false, string|false $logsdir=false, string|false $tempdir=false, bool $communicator=false, string $name="MySite", string $password="1234"):int|false{
         $siteId = 1;
         while(settings::isset("sites/" . $siteId)){
             $siteId ++;
         }
-        
-        $cwd = getcwd();
-        $dir = $cwd . "\\mywebsite";
-        $copyfiles = true;
-        if(is_string($directory)){
-            $dir = $directory;
-        }
 
-        if(is_dir($dir)){
-            $copyfiles = false;
-        }
-        else{
-            files::ensureFolder($dir);
+        $cwd = getcwd();
+        $dir = is_string($directory) ? $directory : self::path($cwd, "mywebsite");
+
+        $copyfiles = !is_dir($dir);
+        if(!files::ensureFolder($dir)){
+            mklog(2, 'Failed to create site folder ' . $dir);
+            return false;
         }
         $dir = realpath($dir);
 
         if(!is_string($filesdir)){
-            $filesdir = $dir . '\\website\\files';
-        }
-        $apacheNumber = apachemgr::newServer($dir . "/website", $name, $apacheRoot);
-        if(!is_int($apacheNumber)){
-            mklog(2, 'Failed to register apache server');
-            return false;
+            $filesdir = self::path($dir, 'website', 'files');
         }
 
         if($copyfiles){
@@ -147,63 +120,54 @@ class website{
             }
         }
 
-        $websettings['debug'] = true;
-        $websettings['filesurl'] = '/files';
-        if(is_string($filesurl)){
-            $websettings['filesurl'] = $filesurl;
+        $apacheNumber = apachemgr::newServer(self::path($dir, "website"), $name, $apacheRoot);
+        if(!is_int($apacheNumber)){
+            mklog(2, 'Failed to create apache server');
+            return false;
         }
-        $websettings['localdir'] = $dir . '\\localdata';
+
+        $websettings['debug'] = true;
+        $websettings['filesurl'] = is_string($filesurl) ? $filesurl : '/files';
+        $websettings['localdir'] = self::path($dir, 'localdata');
         $websettings['version'] = 1;
         $websettings['site-index'] = $siteId;
-        $logsdirFinal = $cwd . '\\logs\\websites\\' . $siteId;
-        if(is_string($logsdir)){
-            $logsdirFinal = $logsdir;
-        }
+        $logsdirFinal = is_string($logsdir) ? $logsdir : self::path($cwd, 'logs', 'websites', (string) $siteId);
         $websettings['verbose-logging'] = false;
         $websettings['filesdir'] = $filesdir;
-        $websettings['tempdir'] = $cwd . '\\temp\\websites\\' . $siteId;
-        if(is_string($tempdir)){
-            $websettings['tempdir'] = $tempdir;
-        }
-        $websettings['php-exec-path'] = $cwd . '\\php\\php.exe';
+        $websettings['tempdir'] = is_string($tempdir) ? $tempdir : self::path($cwd, 'temp', 'websites', (string) $siteId);
+        $websettings['php-exec-path'] = PHP_BINARY;
         $websettings['cli-root'] = $cwd;
         $websettings['communicator'] = ['name'=>'PHP-CLI_Website', 'password'=>communicator::getPasswordEncoded(), 'port'=>settings::read('communicatorPort'), 'ip'=>settings::read('communicatorIP')];
         $websettings['password'] = password_hash($password, PASSWORD_DEFAULT);
 
-        if(!json::writeFile($dir . '/localdata/settings.json', $websettings, true)){
+        if(!json::writeFile(self::path($dir, 'localdata', 'settings.json'), $websettings, true)){
             mklog(2, 'Failed to save site settings into website folder');
             return false;
         }
 
-        //Hard code location to settings file into website global stuff
-        if(!apachemgr::setConfDirective($dir.'/localfiles/global.php', '$settingsFile = ', '"'.str_replace("\\","\\\\", $websettings['localdir'].'\\settings.json').'";')){
-            mklog(2, 'Failed to save settings file location to website config');
+        if(!self::setSettingsFileLocation($dir)){
             return false;
         }
 
-        //Set php ini extension dir to absolute path as httpd is not in same cwd as php-cli
-        if(!apachemgr::setConfDirective('php/php.ini', 'extension_dir =', '"'.str_replace("\\","\\\\", getcwd().'\\php\\ext').'"')){
-            mklog(2, 'Failed to make php extensions dir an absolute path');
+        if(!self::setPhpExtensionDir()){
             return false;
         }
 
-        if(!settings::set('sites/' . $siteId,
-            array(
-                'name'=>$name,
-                'path'=>$dir,
-                'filesdir'=>$filesdir,
-                'logsdir'=>$logsdirFinal,
-                'tempdir'=>$websettings['tempdir'],
-                "servers"=>array(
-                    array(
-                        "type"=>"apache",
-                        "apacheIndex"=>$apacheNumber
-                    )
-                ),
-                "logsCollector"=>true,
-                "communicator"=>$communicator
-            )
-        )){
+        if(!settings::set('sites/' . $siteId, [
+            'name'=>$name,
+            'path'=>$dir,
+            'filesdir'=>$filesdir,
+            'logsdir'=>$logsdirFinal,
+            'tempdir'=>$websettings['tempdir'],
+            "servers"=>[
+                [
+                    "type"=>"apache",
+                    "apacheIndex"=>$apacheNumber
+                ]
+            ],
+            "logsCollector"=>true,
+            "communicator"=>$communicator
+        ])){
             mklog(2, 'Failed to save site settings');
             return false;
         }
@@ -212,20 +176,27 @@ class website{
 
         return $siteId;
     }
+    /**
+     * Tells communicator to start a site.
+     */
     public static function startSite(int $siteId):bool{
         return self::sendCommandBool('startSite', [$siteId]);
     }
+    /**
+     * Tells communicator to stop a site.
+     */
     public static function stopSite(int $siteId):bool{
         return self::sendCommandBool('stopSite', [$siteId]);
     }
+    /**
+     * Updates a website's files to the built in site files, its localdata (settings and headers) is kept.
+     */
     public static function updateSite(int $siteId):bool{
-
         $settings = settings::read('sites/' . $siteId);
         if(!is_array($settings)){
             mklog(2, 'Could not find site ' . $siteId);
             return false;
         }
-
 
         echo "\n  Communicator may have to be restarted if it contains outdated code.\n\n";
 
@@ -235,72 +206,53 @@ class website{
             return false;
         }
 
-        //Hard code location to settings file into website global stuff
-        if(!apachemgr::setConfDirective($settings['path'].'/localfiles/global.php', '$settingsFile = ', '"'.str_replace("\\","\\\\", $settings['path'].'\\localdata\\settings.json').'";')){
-            mklog(2, 'Failed to save settings file location to website config');
+        return self::setSettingsFileLocation($settings['path']);
+    }
+    /**
+     * Stops and deletes a site from the settings, its files are kept.
+     *
+     * @param integer $siteId The site id.
+     * @param boolean $deleteApacheServers Also remove the site's apache servers from apachemgr (their logs folders are kept).
+     * @return boolean Indicates success.
+     */
+    public static function removeSite(int $siteId, bool $deleteApacheServers=true):bool{
+        $siteData = settings::read('sites/' . $siteId);
+        if(!is_array($siteData)){
+            mklog(2, 'Could not find site ' . $siteId);
             return false;
         }
 
-        return true;
-    }
-    public static function removeSite(int $siteId):bool{
         self::stopSite($siteId);
-        return settings::unset('sites/' . $siteId);
-    }
-    private static function copyFiles(string $webDir, ?string $filesDir=null, bool $update=false):bool{
-        $zips = [
-            "webfiles"       => "website",
-            "webfiles-local" => "localfiles",
-            "webfiles-data"  => "localdata",
-            "webfiles-files" => "website/files"
-        ];
 
-        foreach($zips as $zipPath => $dest){
-
-            if($update && $dest === "localdata"){
-                continue;
-            }
-
-            if($dest === "website/files" && is_string($filesDir)){
-                $dest = $filesDir;
-            }
-            else{
-                $dest = $webDir . "\\" . $dest;
-            }
-
-            $zip = new ZipArchive;
-            $result = $zip->open('packages\\website\\files\\' . $zipPath . '.zip');
-
-            if($result !== true){
-                mklog(2, 'Failed to open zip file ' . $zipPath);
-                return false;
-            }
-
-            if($update && ($dest === "website" || $dest === "localfiles")){
-                if(!cmd::run("rmdir /s /q " . escapeshellarg($dest))){
-                    mklog(1, "Failed to clean destination before upgrade");
+        if($deleteApacheServers){
+            foreach($siteData['servers'] ?? [] as $server){
+                if(($server['type'] ?? '') === "apache" && !apachemgr::deleteServer($server['apacheIndex'])){
+                    mklog(2, 'Failed to delete apache server ' . $server['apacheIndex'] . ' of site ' . $siteId);
                 }
             }
-
-            if(!$zip->extractTo($dest)){
-                mklog(2, 'Failed to extract contents from zip file to ' . $dest);
-                return false;
-            }
-
-            $zip->close();
         }
 
-        return true;
+        $autoStarts = settings::read('autoStartSites');
+        if(is_array($autoStarts) && in_array($siteId, $autoStarts, true)){
+            settings::set('autoStartSites', array_values(array_diff($autoStarts, [$siteId])), true);
+        }
+
+        return settings::unset('sites/' . $siteId);
     }
     //Hoster
+    /**
+     * Sends a command to the website hoster in communicator.
+     *
+     * @return array|false ['success'=>bool, 'error'=>string, 'data'=>array], or false if communicator could not be reached.
+     */
     public static function sendCommand(string $action, array $sites=[], array $servers=[]):array|false{
-        foreach(['sites','servers'] as $thing){
-            if(!array_is_list($$thing)){
+        foreach([$sites, $servers] as $list){
+            if(!array_is_list($list)){
                 mklog(2, 'Non list site or server list passed');
                 return false;
             }
-            foreach($$thing as $eeee){
-                if(!is_int($eeee)){
+            foreach($list as $id){
+                if(!is_int($id)){
                     mklog(2, 'Non integer site or server id passed');
                     return false;
                 }
@@ -314,11 +266,7 @@ class website{
             return false;
         }
 
-        $action = base64_encode(serialize($action));
-        $sites = base64_encode(serialize($sites));
-        $servers = base64_encode(serialize($servers));
-
-        $response = communicator_client::runfunction('website::hoster_run(unserialize(base64_decode(\''.$action.'\')), unserialize(base64_decode(\''.$sites.'\')), unserialize(base64_decode(\''.$servers.'\')))', $communicatorIp, $communicatorPort);
+        $response = communicator_client::runfunction('website::hoster_run(' . var_export($action, true) . ', ' . var_export($sites, true) . ', ' . var_export($servers, true) . ')', $communicatorIp, $communicatorPort);
 
         if(!is_array($response)){
             return false;
@@ -326,6 +274,11 @@ class website{
 
         return $response;
     }
+    /**
+     * Sends a command to the website hoster in communicator.
+     *
+     * @return boolean Whether it succeeded, errors are logged.
+     */
     public static function sendCommandBool(string $command, array $sites=[], array $servers=[]):bool{
         $response = self::sendCommand($command, $sites, $servers);
         if(!is_array($response)){
@@ -334,20 +287,14 @@ class website{
         }
 
         if(!$response['success']){
-            if(!isset($response['error']) || empty($response['error'])){
-                mklog(2, 'Generic failure');
-                return false;
-            }
-
-            mklog(2, 'Failed with error: ' . $response['error']);
+            mklog(2, empty($response['error']) ? 'Generic failure' : 'Failed with error: ' . $response['error']);
             return false;
         }
 
         return true;
     }
     public static function hoster_startAutostarts():bool{
-        $backtrace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 3);
-        if(!isset($backtrace[2]['class']) || $backtrace[2]['class'] !== "communicator_server"){
+        if(!self::calledByCommunicatorServer()){
             mklog(1, 'You cannot call the hoster_startAutostarts outside of communicator_server');
             return false;
         }
@@ -359,38 +306,37 @@ class website{
         }
 
         foreach($autoStarts as $siteId){
-            if(is_int($siteId)){
-                $siteData = settings::read('sites/' . $siteId);
-                if(is_array($siteData)){
-                    $autoStartResponse = [];
-                    if(!self::hoster_startSite($siteId, $siteData, $autoStartResponse, self::$apacheProcs, self::$mysqls, self::$logCollectors)){
-                        mklog(2, 'Failed to automatically start site ' . $siteId);
-                    }
-                    if(isset($autoStartResponse['error']) && !empty($autoStartResponse['error'])){
-                        mklog(2, 'Autostarting site ' . $siteId . ' gave an error: ' . $autoStartResponse['error']);
-                    }
-                }
+            if(!is_int($siteId)){
+                continue;
+            }
+            $siteData = settings::read('sites/' . $siteId);
+            if(!is_array($siteData)){
+                mklog(2, 'Cannot automatically start site ' . $siteId . ' as it does not exist');
+                continue;
+            }
+
+            $response = ['success' => false, 'error' => ''];
+            if(!self::hoster_startSite($siteId, $siteData, $response)){
+                mklog(2, 'Failed to automatically start site ' . $siteId . (empty($response['error']) ? '' : ': ' . $response['error']));
             }
         }
 
         return true;
     }
     public static function hoster_checkStuff():void{
-        $backtrace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 3);
-        if(!isset($backtrace[2]['class']) || $backtrace[2]['class'] !== "communicator_server"){
+        if(!self::calledByCommunicatorServer()){
             mklog(1, 'You cannot call the hoster_checkStuff outside of communicator_server');
             return;
         }
 
-        foreach(self::$apacheProcs as $apacheIndex => $process){
-            $procinfo = proc_get_status($process);
-            if(!$procinfo['running']){
-                mklog(2, 'Process for apache server ' . $apacheIndex . ' has exited unexpectedly with code ' . $procinfo['exitcode']);
-                unset(self::$apacheProcs[$apacheIndex]);
+        foreach(array_keys(self::$apacheServers) as $apacheIndex){
+            if(!apachemgr::isRunning($apacheIndex)){
+                mklog(2, 'Apache server ' . $apacheIndex . ' has stopped unexpectedly');
+                unset(self::$apacheServers[$apacheIndex]);
             }
         }
 
-        self::hoster_logCollectors(self::$logCollectors);
+        self::hoster_logCollectors();
     }
     public static function hoster_run(string $action, array $sites, array $servers):array{
         $response = [
@@ -399,8 +345,7 @@ class website{
             'data' => [],
         ];
 
-        $backtrace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 3);
-        if(!isset($backtrace[2]['class']) || $backtrace[2]['class'] !== "communicator_server"){
+        if(!self::calledByCommunicatorServer()){
             mklog(1, 'You cannot call the hoster_run outside of communicator_server');
             $response['error'] = 'You cannot call the hoster_run outside of communicator_server';
             return $response;
@@ -414,14 +359,12 @@ class website{
         $sitesList = [];
         foreach($sites as $siteId){
             if(!is_int($siteId)){
-                mklog(2, 'Received a non integer site number');
                 $response['error'] = 'Found a non integer site number';
                 return $response;
             }
 
             $siteData = settings::read('sites/' . $siteId);
             if(!is_array($siteData)){
-                mklog(2, 'Could not find site ' . $siteId);
                 $response['error'] = 'Could not find site ' . $siteId;
                 return $response;
             }
@@ -429,323 +372,201 @@ class website{
             $sitesList[$siteId] = $siteData;
         }
 
-        $serversList = [];
-        if(!empty($servers)){
+        // A negative server number is the site's logs collector.
+        foreach($servers as $server){
+            if(!is_int($server)){
+                $response['error'] = 'Found a non integer server number';
+                return $response;
+            }
             if(empty($sitesList)){
-                mklog(2, 'No sites specified for servers');
                 $response['error'] = 'No sites specified for servers';
                 return $response;
             }
-
-            foreach($servers as $server){
-                if(!is_int($server)){
-                    mklog(2, 'Received a non integer server number');
-                    $response['error'] = 'Found a non integer server number';
+            foreach($sitesList as $siteId => $siteData){
+                if($server < 0 ? empty($siteData['logsCollector']) : !isset($siteData['servers'][$server])){
+                    $response['error'] = $server < 0 ? 'Site ' . $siteId . ' does not have logsCollector enabled' : 'Could not find server ' . $server . ' in site ' . $siteId;
                     return $response;
                 }
-
-                if($server < 0){
-                    foreach($sitesList as $siteId => $siteData){
-                        if(!$siteData['logsCollector']){
-                            mklog(2, 'Site ' . $siteId . ' does not have logsCollector enabled');
-                            $response['error'] = 'Site ' . $siteId . ' does not have logsCollector enabled';
-                            return $response;
-                        }
-                    }
-                }
-                else{
-                    foreach($sitesList as $siteId => $siteData){
-                        if(!isset($siteData['servers'][$server])){
-                            mklog(2, 'Could not find server ' . $server . ' in site ' . $siteId);
-                            $response['error'] = 'Could not find server ' . $server . ' in site ' . $siteId;
-                            return $response;
-                        }
-                    }
-                }
-
-                $serversList[] = $server;
             }
         }
 
         if($action === "startSite"){
             foreach($sitesList as $siteId => $siteData){
-                if(!self::hoster_startSite($siteId, $siteData, $response, self::$apacheProcs, self::$mysqls, self::$logCollectors)){
+                if(!self::hoster_startSite($siteId, $siteData, $response)){
                     return $response;
                 }
             }
+            $response['success'] = true;
         }
         elseif($action === "stopSite"){
             foreach($sitesList as $siteId => $siteData){
-                foreach($siteData['servers'] as $server){
-                    if(!self::hoster_stopServer($server, $response, self::$apacheProcs, self::$mysqls)){
+                foreach($siteData['servers'] ?? [] as $server){
+                    if(!self::hoster_stopServer($server, $response)){
                         return $response;
                     }
                 }
-                if($siteData['logsCollector']){
-                    self::hoster_disableLogCollector($siteId, self::$logCollectors);
-                }
+                self::hoster_disableLogCollector($siteId);
             }
+            $response['success'] = true;
         }
         elseif($action === "exit"){
-            foreach(self::$apacheProcs as $apacheId => $apacheProc){
-                if(!self::hoster_stopApacheServer($apacheId, $response, self::$apacheProcs)){
+            foreach(array_keys(self::$apacheServers) as $apacheId){
+                if(!self::hoster_stopApacheServer($apacheId, $response)){
                     return $response;
                 }
             }
-
-            foreach(self::$mysqls as $mysqlId => $mysqlRunning){
-                if(!self::hoster_stopMysqlServer($mysqlId, $response, self::$mysqls)){
-                    return $response;
-                }
+            foreach(array_keys(self::$logCollectors) as $siteId){
+                self::hoster_disableLogCollector($siteId);
             }
-
-            foreach(self::$logCollectors as $siteId => $logCollector){
-                self::hoster_disableLogCollector($siteId, self::$logCollectors);
-            }
+            $response['success'] = true;
         }
         elseif($action === "getRunningServers" || $action === "getStatuses"){
+            $running = self::hoster_runningServers();
             $response['success'] = true;
-            $response['data']['apache'] = [];
-            $response['data']['mysql'] = [];
-            $response['data']['logCollectors'] = [];
-
-            foreach(self::$apacheProcs as $apacheIndex => $process){
-                $response['data']['apache'][] = $apacheIndex;
-            }
-            foreach(self::$mysqls as $mysqlIndex => $mysqlRunning){
-                $response['data']['mysql'][] = $mysqlIndex;
-            }
-            foreach(self::$logCollectors as $siteId => $logCollector){
-                $response['data']['logCollectors'][] = $siteId;
-            }
-
-            if($action === "getStatuses"){
-                $statuses = self::hoster_turnRunningServersIntoSiteStates($response);
-                if(!is_array($statuses)){
-                    $response['success'] = false;
-                    $response['error'] = "Failed to turn running data into statuses";
-                    $response['data'] = [];
-                    return $response;
-                }
-
-                $response['data'] = $statuses;
-            }
+            $response['data'] = ($action === "getStatuses") ? self::hoster_siteStates($running) : $running;
         }
-        elseif($action === "startServer"){
+        elseif($action === "startServer" || $action === "stopServer"){
+            $start = $action === "startServer";
             foreach($sitesList as $siteId => $siteData){
-                foreach($serversList as $server){
+                foreach($servers as $server){
                     if($server < 0){
-                        if(self::hoster_enableLogCollector($siteId, $siteData, self::$logCollectors)){
-                            $response['success'] = true;
-                        }
-                        else{
-                            $response['error'] = 'LogCollector is already running for site ' . $siteId;
+                        $changed = $start ? self::hoster_enableLogCollector($siteId, $siteData) : self::hoster_disableLogCollector($siteId);
+                        if(!$changed){
+                            $response['error'] = 'LogCollector ' . ($start ? 'is already' : 'was not') . ' running for site ' . $siteId;
                             return $response;
                         }
                     }
-                    else{
-                        if(!self::hoster_startServer($siteData['servers'][$server], $response, self::$apacheProcs, self::$mysqls)){
-                            return $response;
-                        }
+                    elseif(!($start ? self::hoster_startServer($siteData['servers'][$server], $response) : self::hoster_stopServer($siteData['servers'][$server], $response))){
+                        return $response;
                     }
                 }
             }
-        }
-        elseif($action === "stopServer"){
-            foreach($sitesList as $siteId => $siteData){
-                foreach($serversList as $server){
-                    if($server < 0){
-                        if(self::hoster_disableLogCollector($siteId, self::$logCollectors)){
-                            $response['success'] = true;
-                        }
-                        else{
-                            $response['error'] = 'LogCollector was not running for site ' . $siteId;
-                            return $response;
-                        }
-                    }
-                    else{
-                        if(!self::hoster_stopServer($siteData['servers'][$server], $response, self::$apacheProcs, self::$mysqls)){
-                            return $response;
-                        }
-                    }
-                }
-            }
+            $response['success'] = true;
         }
         else{
-            mklog(2,'Received an unknown command');
+            mklog(2, 'Received an unknown command');
             $response['error'] = 'Unknown command';
         }
 
         return $response;
     }
-    private static function hoster_turnRunningServersIntoSiteStates(array $result):array|false{
-        $sites = settings::read('sites');
-        if(!is_array($sites)){
-            return false;
+    /**
+     * Which servers are running: ['apache' => [ids], 'logCollectors' => [site ids]].
+     */
+    private static function hoster_runningServers():array{
+        $running = ['apache' => [], 'logCollectors' => array_keys(self::$logCollectors)];
+        foreach(self::listSites() as $siteData){
+            foreach($siteData['servers'] ?? [] as $server){
+                if(($server['type'] ?? '') === "apache" && !in_array($server['apacheIndex'], $running['apache'], true) && apachemgr::isRunning($server['apacheIndex'])){
+                    $running['apache'][] = $server['apacheIndex'];
+                }
+            }
         }
-        if(empty($sites)){
-            return [];
-        }
-
-        if(!isset($result['data']) || !isset($result['data']['apache']) || !isset($result['data']['mysql']) || !isset($result['data']['logCollectors'])){
-            return false;
-        }
-
+        return $running;
+    }
+    /**
+     * Turns the running servers into ['servers' => [site id => [running server numbers, -1 for the logs collector]], 'sites' => [site id => "on", "off" or "onish"]].
+     */
+    private static function hoster_siteStates(array $running):array{
         $runningServers = [];
         $siteStates = [];
-        foreach($sites as $siteId => $siteData){
-            if(!isset($siteData['servers']) || !is_array($siteData['servers'])){
-                continue;
-            }
+        foreach(self::listSites() as $siteId => $siteData){
+            $states = [];
 
-            if($siteData['logsCollector']){
-                if(in_array($siteId, $result['data']['logCollectors'])){
+            if(!empty($siteData['logsCollector'])){
+                $on = in_array($siteId, $running['logCollectors'], true);
+                $states[] = $on;
+                if($on){
                     $runningServers[$siteId][] = -1;
-                    self::hoster_siteThingOnOff($siteId, true, $siteStates);
-                }
-                else{
-                    self::hoster_siteThingOnOff($siteId, false, $siteStates);
                 }
             }
 
-            foreach($siteData['servers'] as $serverNumber => $server){
-                foreach(['apache','mysql'] as $thing){
-                    if($server['type'] === $thing){
-                        if(in_array($server[$thing.'Index'], $result['data'][$thing])){
-                            $runningServers[$siteId][] = $serverNumber;
-                            self::hoster_siteThingOnOff($siteId, true, $siteStates);
-                        }
-                        else{
-                            self::hoster_siteThingOnOff($siteId, false, $siteStates);
-                        }
-                    }
+            foreach($siteData['servers'] ?? [] as $serverNumber => $server){
+                if(($server['type'] ?? '') !== "apache"){
+                    continue;
                 }
+                $on = in_array($server['apacheIndex'], $running['apache'], true);
+                $states[] = $on;
+                if($on){
+                    $runningServers[$siteId][] = $serverNumber;
+                }
+            }
+
+            if(!empty($states)){
+                $siteStates[$siteId] = !in_array(false, $states, true) ? "on" : (in_array(true, $states, true) ? "onish" : "off");
             }
         }
 
         return [
-            'servers'=>$runningServers,
-            'sites'=>$siteStates
+            'servers' => $runningServers,
+            'sites' => $siteStates
         ];
     }
-    private static function hoster_siteThingOnOff(int $siteId, bool $on, array &$siteStates):void{
-        if(!isset($siteStates[$siteId])){
-            $siteStates[$siteId] = ($on ? "on" : "off");
-        }
-        else{
-            if($siteStates[$siteId] === "off" && $on || $siteStates[$siteId] === "on" && !$on){
-                $siteStates[$siteId] = "onish";
-            }
-        }
-    }
-    private static function hoster_startApacheServer(int $apacheId, array &$response, array &$apacheProcs):bool{
-        if(isset($apacheProcs[$apacheId])){
-            $response['success'] = true;
+    private static function hoster_startApacheServer(int $apacheId, array &$response):bool{
+        // Already running, e.g. left running when communicator last stopped.
+        if(apachemgr::isRunning($apacheId)){
+            self::$apacheServers[$apacheId] = true;
             return true;
         }
 
         mklog(1, 'Starting apache server ' . $apacheId);
-        if(apachemgr::start($apacheId)){
-            $response['success'] = true;
-            $apacheProcs[$apacheId] = apachemgr::getServerProc($apacheId);
-            mklog(1, 'Started apache server ' . $apacheId);
-            return true;
-        }
-        else{
-            mklog(2, 'Failed to start apache server ' . $apacheId);
+        if(!apachemgr::start($apacheId)){
             $response['error'] = 'Failed to start apache server ' . $apacheId;
             return false;
         }
+
+        self::$apacheServers[$apacheId] = true;
+        return true;
     }
-    private static function hoster_startMysqlServer(int $mysqlId, array &$response, array &$mysqls):bool{
-        if(isset($mysqls[$mysqlId])){
-            $response['success'] = true;
+    private static function hoster_stopApacheServer(int $apacheId, array &$response):bool{
+        unset(self::$apacheServers[$apacheId]);
+
+        if(!apachemgr::isRunning($apacheId)){
             return true;
         }
 
-        mklog(1, 'Starting mysql server ' . $mysqlId);
-        if(mysql::start($mysqlId)){
-            $mysqls[$mysqlId] = true;
-            $response['success'] = true;
-            mklog(1, 'Started mysql server ' . $mysqlId);
-            return true;
-        }
-        else{
-            mklog(2, 'Failed to start mysql server ' . $mysqlId);
-            $response['error'] = 'Failed to start mysql server ' . $mysqlId;
-            return false;
-        }
-    }
-    private static function hoster_stopApacheServer(int $apacheId, array &$response, array &$apacheProcs):bool{
-        if(!isset($apacheProcs[$apacheId])){
-            $response['success'] = true;
-            return true;
-        }
-
+        // Not graceful: a graceful stop waits for requests being served to finish, and the request asking for the stop
+        // is often one of them (the website's own stop button), which would only finish once the stop had.
         mklog(1, 'Stopping apache server ' . $apacheId);
-        $exit = apachemgr::stop($apacheId);
+        $exit = apachemgr::stop($apacheId, false);
         if($exit === false){
-            mklog(2, 'Failed to stop apache server ' . $apacheId);
             $response['error'] = 'Failed to stop apache server ' . $apacheId;
             return false;
         }
-        else{
-            $response['success'] = true;
-            if($exit !== 0){
-                mklog(2, 'Apache server ' . $apacheId . ' exited with a non-zero code of ' . $exit);
-                $response['error'] = 'Apache server ' . $apacheId . ' has been stopped in its tracks';
-            }
-            unset($apacheProcs[$apacheId]);
-            mklog(1, 'Stopped apache server ' . $apacheId);
-            return true;
+        if($exit !== 0){
+            mklog(2, 'Apache server ' . $apacheId . ' exited with code ' . $exit);
         }
+        return true;
     }
-    private static function hoster_stopMysqlServer(int $mysqlId, array &$response, array &$mysqls):bool{
-        if(!isset($mysqls[$mysqlId])){
-            $response['success'] = true;
-            return true;
-        }
-
-        if(mysql::stop($mysqlId)){
-            $response['success'] = true;
-            mklog(1, 'Stopped mysql server ' . $mysqlId);
-            unset($mysqls[$mysqlId]);
-            return true;
-        }
-        else{
-            mklog(2, 'Failed to stop mysql server ' . $mysqlId);
-            $response['error'] = 'Failed to stop mysql server ' . $mysqlId;
-            return false;
-        }
-    }
-    private static function hoster_logCollectors(array $logCollectors):void{
-        foreach($logCollectors as $siteId => $logCollector){
+    private static function hoster_logCollectors():void{
+        foreach(self::$logCollectors as $siteId => $logCollector){
             if((time() - $logCollector['lasttime']) < 60){
                 continue;
             }
+            self::$logCollectors[$siteId]['lasttime'] = time();
 
-            $templogsDir = $logCollector['tempdir'] . "\\logs";
+            $templogsDir = self::path($logCollector['tempdir'], "logs");
 
-            if(!files::ensureFolder($logCollector['logsdir'])){
-                mklog(2, 'Failed to create directory ' . $logCollector['logsdir']);
-                continue;
-            }
-            if(!files::ensureFolder($templogsDir)){
-                mklog(2, 'Failed to create directory ' . $templogsDir);
+            if(!files::ensureFolder($logCollector['logsdir']) || !files::ensureFolder($templogsDir)){
+                mklog(2, 'Failed to create log folders for site ' . $siteId);
                 continue;
             }
 
-            $templogs = glob($templogsDir . "\\*.txt");
+            $templogs = glob($templogsDir . DIRECTORY_SEPARATOR . "*.txt");
             if(!is_array($templogs)){
                 mklog(2, 'Failed to get list of files from ' . $templogsDir);
                 continue;
             }
 
+            // Logs written by the site are named <microtime>-<type>.txt, and go into <logsdir>/<type>/<year>-<month>.txt.
             foreach($templogs as $templog){
-                $logtype = substr($templog,strripos($templog,"-")+1);
-                $logtype = substr($logtype,0,strpos($logtype,"."));
+                $logtype = pathinfo($templog, PATHINFO_FILENAME);
+                $logtype = substr($logtype, strrpos($logtype, "-") + 1);
+                if(preg_match('/^[\w]+$/', $logtype) !== 1){
+                    continue;
+                }
 
-                $typeFolder = $logCollector['logsdir'] . "\\" . $logtype;
+                $typeFolder = self::path($logCollector['logsdir'], $logtype);
                 if(!files::ensureFolder($typeFolder)){
                     mklog(2, 'Failed to create directory ' . $typeFolder);
                     continue;
@@ -757,8 +578,8 @@ class website{
                     continue;
                 }
 
-                $logfile = $typeFolder . "\\" . date('Y-m') . ".txt";
-                if(!file_put_contents($logfile, $templogContents, FILE_APPEND)){
+                $logfile = self::path($typeFolder, date('Y-m') . ".txt");
+                if(file_put_contents($logfile, $templogContents, FILE_APPEND) === false){
                     mklog(2, 'Failed to add log to main log file ' . $logfile);
                     continue;
                 }
@@ -767,58 +588,28 @@ class website{
                     mklog(2, 'Failed to remove old temporary log ' . $templog);
                 }
             }
-
-            $logCollectors[$siteId]['lasttime'] = time();
         }
     }
-    private static function hoster_startServer(array $serverData, array &$response, array &$apacheProcs, array &$mysqls):bool{
-        if(!isset($serverData['type']) || !is_string($serverData['type'])){
-            return false;
+    private static function hoster_startServer(array $serverData, array &$response):bool{
+        if(($serverData['type'] ?? '') === "apache"){
+            return self::hoster_startApacheServer($serverData['apacheIndex'], $response);
         }
-        
-        if($serverData['type'] === "apache"){
-            if(!self::hoster_startApacheServer($serverData['apacheIndex'], $response, $apacheProcs)){
-                return false;
-            }
-        }
-        elseif($serverData['type'] === "mysql"){
-            if(!self::hoster_startMysqlServer($serverData['mysqlIndex'], $response, $mysqls)){
-                return false;
-            }
-        }
-        else{
-            mklog(2, 'Unknown server type: ' . $serverData['type']);
-        }
-
+        mklog(2, 'Unknown server type: ' . ($serverData['type'] ?? 'none'));
         return true;
     }
-    private static function hoster_stopServer(array $serverData, array &$response, array &$apacheProcs, array &$mysqls):bool{
-        if(!isset($serverData['type']) || !is_string($serverData['type'])){
-            return false;
+    private static function hoster_stopServer(array $serverData, array &$response):bool{
+        if(($serverData['type'] ?? '') === "apache"){
+            return self::hoster_stopApacheServer($serverData['apacheIndex'], $response);
         }
-        
-        if($serverData['type'] === "apache"){
-            if(!self::hoster_stopApacheServer($serverData['apacheIndex'], $response, $apacheProcs)){
-                return false;
-            }
-        }
-        elseif($serverData['type'] === "mysql"){
-            if(!self::hoster_stopMysqlServer($serverData['mysqlIndex'], $response, $mysqls)){
-                return false;
-            }
-        }
-        else{
-            mklog(2, 'Unknown server type: ' . $serverData['type']);
-        }
-
+        mklog(2, 'Unknown server type: ' . ($serverData['type'] ?? 'none'));
         return true;
     }
-    private static function hoster_enableLogCollector(int $siteId, array $siteData, array &$logCollectors):bool{
-        if(isset($logCollectors[$siteId])){
+    private static function hoster_enableLogCollector(int $siteId, array $siteData):bool{
+        if(isset(self::$logCollectors[$siteId])){
             return false;
         }
 
-        $logCollectors[$siteId] = [
+        self::$logCollectors[$siteId] = [
             'logsdir' => $siteData['logsdir'],
             'tempdir' => $siteData['tempdir'],
             'lasttime' => 0
@@ -827,56 +618,52 @@ class website{
 
         return true;
     }
-    private static function hoster_disableLogCollector(int $siteId, &$logCollectors):bool{
-        if(isset($logCollectors[$siteId])){
-            unset($logCollectors[$siteId]);
-            mklog(1, 'Disabled logs collector for site ' . $siteId);
-            return true;
+    private static function hoster_disableLogCollector(int $siteId):bool{
+        if(!isset(self::$logCollectors[$siteId])){
+            return false;
         }
-        return false;
+        unset(self::$logCollectors[$siteId]);
+        mklog(1, 'Disabled logs collector for site ' . $siteId);
+        return true;
     }
-    private static function hoster_serverChanged(int $siteId, int $serverNumber, array &$response):void{
-        if(!isset($response['servers'][$siteId])){
-            $response['servers'][$siteId] = [];
-        }
-
-        if(!in_array($serverNumber, $response['servers'][$siteId])){
-            $response['servers'][$siteId][] = $serverNumber;
-        }
-    }
-    private static function hoster_startSite(int $siteId, array $siteData, array &$response, array &$apacheProcs, array &$mysqls, array &$logCollectors):bool{
-        if(!isset($siteData['servers']) || !is_array($siteData['servers']) || empty($siteData['servers'])){
+    private static function hoster_startSite(int $siteId, array $siteData, array &$response):bool{
+        if(empty($siteData['servers']) || !is_array($siteData['servers'])){
             $response['error'] = 'The specified site has no servers';
             return false;
         }
-        
-        $return = true;
 
+        $return = true;
         foreach($siteData['servers'] as $server){
-            if(!self::hoster_startServer($server, $response, $apacheProcs, $mysqls)){
+            if(!self::hoster_startServer($server, $response)){
                 $return = false;
             }
         }
 
-        if($siteData['logsCollector']){
-            if(!self::hoster_enableLogCollector($siteId, $siteData, $logCollectors)){
-                $response['error'] = "Failed to start logs collector for site " . $siteId;
-                $return = false;
-            }
+        if(!empty($siteData['logsCollector'])){
+            self::hoster_enableLogCollector($siteId, $siteData);
         }
 
         return $return;
     }
+    /**
+     * The hoster's functions may only run inside communicator_server, as that is the process that keeps the servers.
+     */
+    private static function calledByCommunicatorServer():bool{
+        $backtrace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 4);
+        return isset($backtrace[3]['class']) && $backtrace[3]['class'] === "communicator_server";
+    }
     //Queries
+    /**
+     * Gets the sites' settings (not whether they are running).
+     *
+     * @return array Site id => site settings.
+     */
     public static function listSites():array|false{
-        return settings::read('sites');
+        $sites = settings::read('sites');
+        return is_array($sites) ? $sites : [];
     }
     public static function numberOfSites():int|false{
-        $sites = self::listSites();
-        if(!is_array($sites)){
-            return false;
-        }
-        return count($sites);
+        return count(self::listSites());
     }
     //Communicator things
     public static function communicatorServerThingsToDo():array{
@@ -902,31 +689,175 @@ class website{
             return null;
         }
 
-        $files = glob($dir . "\\*");
+        $files = scandir($dir);
         if(!is_array($files)){
             return null;
         }
-        
+
         $knownFiles = [];
-        foreach($files as $file){
+        foreach($files as $name){
+            if($name === '.' || $name === '..'){
+                continue;
+            }
+            $file = rtrim($dir, '\\/') . DIRECTORY_SEPARATOR . $name;
             $isDir = is_dir($file);
             $knownFiles[] = [
                 'isDir' => $isDir,
                 'path' => $file,
-                'modified' => filemtime($file),
-                'size' => files::formatBytes(($isDir ? 0 : filesize($file))),
+                'modified' => @filemtime($file),
+                'size' => files::formatBytes(($isDir ? 0 : (int) @filesize($file))),
                 'isBinary' => ($isDir ? false : self::listFiles_isBinary($file))
             ];
         }
 
         return $knownFiles;
     }
+    //Private functions
     private static function listFiles_isBinary(string $file):bool{
-        $fh = fopen($file, 'rb');
-        $chunk = fread($fh, 1024);
+        $fh = @fopen($file, 'rb');
+        if($fh === false){
+            return true;
+        }
+        $chunk = (string) fread($fh, 1024);
         fclose($fh);
 
-        return strpos($chunk, "\0") !== false;
+        return str_contains($chunk, "\0");
+    }
+    private static function path(string ...$parts):string{
+        return implode(DIRECTORY_SEPARATOR, $parts);
+    }
+    /**
+     * Copies the built in site files into a site folder.
+     *
+     * @param string $webDir The site folder.
+     * @param string|null $filesDir Where the files from webfiles-files go, by default website/files in the site folder.
+     * @param boolean $update Replace the website and localfiles folders and keep localdata (the site's settings and headers).
+     */
+    private static function copyFiles(string $webDir, ?string $filesDir=null, bool $update=false):bool{
+        $zips = [
+            "webfiles"       => self::path($webDir, "website"),
+            "webfiles-local" => self::path($webDir, "localfiles"),
+            "webfiles-data"  => self::path($webDir, "localdata"),
+            "webfiles-files" => is_string($filesDir) ? $filesDir : self::path($webDir, "website", "files")
+        ];
 
+        foreach($zips as $zipName => $dest){
+            if($update && $zipName === "webfiles-data"){
+                continue;
+            }
+
+            // The files folder is inside the website folder by default, so cleaning the website folder also cleans it.
+            if($update && ($zipName === "webfiles" || $zipName === "webfiles-local") && is_dir($dest)){
+                if(!files::deleteFolder($dest)){
+                    mklog(2, "Failed to clean " . $dest . " before updating it");
+                }
+            }
+
+            if(!self::extractZip(self::path(__DIR__, 'files', $zipName . '.zip'), $dest)){
+                return false;
+            }
+        }
+
+        return true;
+    }
+    /**
+     * Extracts a zip, also one made with Windows PowerShell's Compress-Archive, whose file names use backslashes
+     * (Linux would otherwise make files with backslashes in their names instead of folders).
+     */
+    private static function extractZip(string $zipFile, string $dest):bool{
+        $zip = new ZipArchive;
+        if($zip->open($zipFile) !== true){
+            mklog(2, 'Failed to open zip file ' . $zipFile);
+            return false;
+        }
+
+        if(!files::ensureFolder($dest)){
+            mklog(2, 'Failed to create folder ' . $dest);
+            $zip->close();
+            return false;
+        }
+
+        $success = true;
+        for($i = 0; $i < $zip->numFiles; $i++){
+            $name = $zip->getNameIndex($i);
+            $relative = trim(str_replace('\\', '/', (string) $name), '/');
+            if($relative === '' || in_array('..', explode('/', $relative), true) || preg_match('#^[A-Za-z]:#', $relative)){
+                continue;
+            }
+
+            $target = $dest . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative);
+            if(str_ends_with(str_replace('\\', '/', $name), '/')){
+                files::ensureFolder($target);
+                continue;
+            }
+
+            $stream = $zip->getStream($name);
+            if($stream === false || !files::ensureFolder(dirname($target))){
+                mklog(2, 'Failed to extract ' . $relative . ' from ' . basename($zipFile));
+                $success = false;
+                continue;
+            }
+            $out = @fopen($target, 'wb');
+            if($out === false){
+                fclose($stream);
+                mklog(2, 'Failed to write ' . $target);
+                $success = false;
+                continue;
+            }
+            stream_copy_to_stream($stream, $out);
+            fclose($out);
+            fclose($stream);
+        }
+
+        $zip->close();
+        return $success;
+    }
+    /**
+     * The site's localfiles/global.php is given the location of its settings file, as Apache runs it from a different folder to PHP-CLI.
+     */
+    private static function setSettingsFileLocation(string $siteDir):bool{
+        $settingsFile = self::path($siteDir, 'localdata', 'settings.json');
+        if(!txtrw::replaceLineBeginingWith(self::path($siteDir, 'localfiles', 'global.php'), '$settingsFile = ', '$settingsFile = ' . var_export($settingsFile, true) . ';')){
+            mklog(2, 'Failed to save settings file location to website config');
+            return false;
+        }
+        return true;
+    }
+    /**
+     * On Windows Apache loads PHP with PHP-CLI's php.ini, where a relative extension_dir would be relative to Apache's folder instead of PHP's.
+     */
+    private static function setPhpExtensionDir():bool{
+        if(PHP_OS_FAMILY !== 'Windows'){
+            return true;
+        }
+
+        $extensionDir = (string) ini_get('extension_dir');
+        if(preg_match('#^([A-Za-z]:[\\\\/]|\\\\\\\\)#', $extensionDir) === 1 && is_dir($extensionDir)){
+            return true;
+        }
+
+        $absolute = dirname(PHP_BINARY) . '\\ext';
+        if(!inimgmt::setIniSettings(['extension_dir' => '"' . $absolute . '"'])){
+            mklog(2, 'Failed to set extension_dir in php.ini to ' . $absolute . ', the website may not be able to load PHP extensions');
+            return false;
+        }
+        return true;
+    }
+    /**
+     * Older versions could add mysql servers to a site, which are no longer supported.
+     */
+    private static function removeMysqlServers():void{
+        foreach(self::listSites() as $siteId => $siteData){
+            if(!isset($siteData['servers']) || !is_array($siteData['servers'])){
+                continue;
+            }
+            $servers = array_values(array_filter($siteData['servers'], fn($server) => ($server['type'] ?? '') !== 'mysql'));
+            if(count($servers) !== count($siteData['servers'])){
+                $siteData['servers'] = $servers;
+                if(settings::set('sites/' . $siteId, $siteData, true)){
+                    mklog(1, 'Removed the mysql servers from site ' . $siteId . ', mysql is no longer supported');
+                }
+            }
+        }
     }
 }

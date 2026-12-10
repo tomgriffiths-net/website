@@ -8,14 +8,11 @@ robocopy ..\..\mywebsite\website\files  files\webfiles-files  /e /v /mir
 robocopy ..\..\mywebsite\localfiles     files\webfiles-local  /e /v /mir
 robocopy ..\..\mywebsite\localdata      files\webfiles-data   /e /v /mir /xf settings.json
 
-timeout 1
-
-powershell -command "$ProgressPreference = 'SilentlyContinue'; Compress-Archive files\webfiles\*       .\files\webfiles.zip"
-powershell -command "$ProgressPreference = 'SilentlyContinue'; Compress-Archive files\webfiles-files\* .\files\webfiles-files.zip"
-powershell -command "$ProgressPreference = 'SilentlyContinue'; Compress-Archive files\webfiles-local\* .\files\webfiles-local.zip"
-powershell -command "$ProgressPreference = 'SilentlyContinue'; Compress-Archive files\webfiles-data\*  .\files\webfiles-data.zip"
-
-timeout 1
+rem zipdir.php writes forward slashes, Compress-Archive writes backslashes which break the zips on Linux
+php ..\..\zipdir.php files\webfiles        files\webfiles.zip
+php ..\..\zipdir.php files\webfiles-files  files\webfiles-files.zip
+php ..\..\zipdir.php files\webfiles-local  files\webfiles-local.zip
+php ..\..\zipdir.php files\webfiles-data   files\webfiles-data.zip
 
 rmdir files\webfiles        /s /q
 rmdir files\webfiles-files  /s /q

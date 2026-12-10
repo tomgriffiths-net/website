@@ -1,16 +1,32 @@
 {
-    "id_name": "website",
-    "version": 39,
+    "id": "website",
+    "version": "2.0.0",
     "author": "tom",
-    "name": "Website (Dev)",
-    "description": "",
-    "dependencies": {
-        "apachemgr": 4,
-        "communicator": 7,
-        "communicator_client": 9,
-        "communicator_server": 15,
-        "mysql": 1,
-        "network": 1,
-        "settings": 2
-    }
+    "name": "Website",
+    "dependencies": [
+        {
+            "id": "apachemgr",
+            "min": "1.7.0"
+        },
+        {
+            "id": "communicator",
+            "min": "1.7.0"
+        },
+        {
+            "id": "communicator_client",
+            "min": "1.10.1"
+        },
+        {
+            "id": "communicator_server",
+            "min": "1.19.1"
+        }
+    ],
+    "minCliVersion": "2.7.0",
+    "minPhpVersion": "8.3.0",
+    "operatingSystems": [
+        "windows",
+        "ubuntu"
+    ],
+    "architectures": [],
+    "description": "A website for managing PHP-CLI, hosted with apachemgr"
 }
