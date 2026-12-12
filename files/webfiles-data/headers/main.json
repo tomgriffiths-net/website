@@ -1,0 +1,19 @@
+{
+    "webName": "PHP-CLI Website",
+    "webNameLink": "\/",
+    "buttons": [
+        {
+            "name": "Packages",
+            "link": "\/pkgmgr\/"
+        },
+        {
+            "name": "Admin",
+            "dropdown": [
+                {
+                    "name": "Edit navbars",
+                    "link": "\/admin\/navbars\/list\/"
+                }
+            ]
+        }
+    ]
+}

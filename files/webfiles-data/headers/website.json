@@ -1,0 +1,10 @@
+{
+    "webName": "Websites",
+    "webNameLink": "\/website\/",
+    "buttons": [
+        {
+            "name": "Home",
+            "link": "\/"
+        }
+    ]
+}

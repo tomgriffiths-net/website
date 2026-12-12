@@ -1,0 +1,10 @@
+{
+    "webName": "ConductorServer",
+    "webNameLink": "\/conductor_server\/",
+    "buttons": [
+        {
+            "name": "Home",
+            "link": "\/"
+        }
+    ]
+}

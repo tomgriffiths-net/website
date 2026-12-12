@@ -734,26 +734,26 @@ class website{
      * @param boolean $update Replace the website and localfiles folders and keep localdata (the site's settings and headers).
      */
     private static function copyFiles(string $webDir, ?string $filesDir=null, bool $update=false):bool{
-        $zips = [
+        $folders = [
             "webfiles"       => self::path($webDir, "website"),
             "webfiles-local" => self::path($webDir, "localfiles"),
             "webfiles-data"  => self::path($webDir, "localdata"),
             "webfiles-files" => is_string($filesDir) ? $filesDir : self::path($webDir, "website", "files")
         ];
 
-        foreach($zips as $zipName => $dest){
-            if($update && $zipName === "webfiles-data"){
+        foreach($folders as $folderName => $dest){
+            if($update && $folderName === "webfiles-data"){
                 continue;
             }
 
             // The files folder is inside the website folder by default, so cleaning the website folder also cleans it.
-            if($update && ($zipName === "webfiles" || $zipName === "webfiles-local") && is_dir($dest)){
+            if($update && ($folderName === "webfiles" || $folderName === "webfiles-local") && is_dir($dest)){
                 if(!files::deleteFolder($dest)){
                     mklog(2, "Failed to clean " . $dest . " before updating it");
                 }
             }
 
-            if(!self::extractZip(self::path(__DIR__, 'files', $zipName . '.zip'), $dest)){
+            if(!self::copyFolder(self::path(__DIR__, 'files', $folderName), $dest)){
                 return false;
             }
         }
@@ -761,55 +761,34 @@ class website{
         return true;
     }
     /**
-     * Extracts a zip, also one made with Windows PowerShell's Compress-Archive, whose file names use backslashes
-     * (Linux would otherwise make files with backslashes in their names instead of folders).
+     * Copies everything in a folder into another folder, making it if needed. Files already there are replaced.
      */
-    private static function extractZip(string $zipFile, string $dest):bool{
-        $zip = new ZipArchive;
-        if($zip->open($zipFile) !== true){
-            mklog(2, 'Failed to open zip file ' . $zipFile);
+    private static function copyFolder(string $source, string $dest):bool{
+        if(!is_dir($source)){
+            mklog(2, 'The site files folder ' . $source . ' is missing');
             return false;
         }
-
         if(!files::ensureFolder($dest)){
             mklog(2, 'Failed to create folder ' . $dest);
-            $zip->close();
             return false;
         }
 
         $success = true;
-        for($i = 0; $i < $zip->numFiles; $i++){
-            $name = $zip->getNameIndex($i);
-            $relative = trim(str_replace('\\', '/', (string) $name), '/');
-            if($relative === '' || in_array('..', explode('/', $relative), true) || preg_match('#^[A-Za-z]:#', $relative)){
+        $items = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($source, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST);
+        foreach($items as $item){
+            $target = $dest . DIRECTORY_SEPARATOR . $items->getSubPathname();
+            if($item->isDir()){
+                if(!files::ensureFolder($target)){
+                    mklog(2, 'Failed to create folder ' . $target);
+                    $success = false;
+                }
                 continue;
             }
-
-            $target = $dest . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative);
-            if(str_ends_with(str_replace('\\', '/', $name), '/')){
-                files::ensureFolder($target);
-                continue;
-            }
-
-            $stream = $zip->getStream($name);
-            if($stream === false || !files::ensureFolder(dirname($target))){
-                mklog(2, 'Failed to extract ' . $relative . ' from ' . basename($zipFile));
+            if(!@copy($item->getPathname(), $target)){
+                mklog(2, 'Failed to copy ' . $items->getSubPathname() . ' to ' . $dest);
                 $success = false;
-                continue;
             }
-            $out = @fopen($target, 'wb');
-            if($out === false){
-                fclose($stream);
-                mklog(2, 'Failed to write ' . $target);
-                $success = false;
-                continue;
-            }
-            stream_copy_to_stream($stream, $out);
-            fclose($out);
-            fclose($stream);
         }
-
-        $zip->close();
         return $success;
     }
     /**
