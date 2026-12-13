@@ -13,6 +13,10 @@
         {
             "name": "Create Server",
             "link": "\/mcservers\/manager\/create\/"
+        },
+        {
+            "name": "Whitelists",
+            "link": "\/mcservers\/whitelist\/"
         }
     ]
 }

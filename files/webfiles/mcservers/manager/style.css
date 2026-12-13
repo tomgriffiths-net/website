@@ -213,3 +213,40 @@ body {
     left: 100%;
     margin-top: -1px;
 }
+/* Proxy page */
+#proxyPage{
+    max-width: 1100px;
+}
+.proxyCheck{
+    padding: 2px 0;
+}
+.proxyCheckMark{
+    display: inline-block;
+    width: 1.4em;
+    font-weight: bold;
+}
+.proxyServerList{
+    max-width: 520px;
+}
+.proxyServerListItem{
+    margin-bottom: 4px;
+}
+.proxyListOrder{
+    width: 56px;
+}
+/* Backups page */
+#backupPage{
+    max-width: 1000px;
+}
+.backupKeepGroup{
+    display: inline-flex;
+    width: auto;
+    margin-right: 8px;
+    margin-bottom: 4px;
+}
+.backupKeepGroup .backupNumber{
+    width: 80px;
+}
+.backupDisabled{
+    opacity: 0.5;
+}

@@ -28,6 +28,7 @@ if(isset($_GET['eventSearch'])){
         '/hyper_v/' => 'Hyper-V manager',
         '/mcservers/list/' => 'Minecraft servers list',
         '/mcservers/manager/create/' => 'Create Minecraft server',
+        '/mcservers/whitelist/' => 'Minecraft server whitelists',
         '/pkgmgr/' => 'PHP-CLI packages',
         '/watchfolder/' => 'Watchfolder',
         '/website/' => 'Websites manager'

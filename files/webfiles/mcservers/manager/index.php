@@ -50,6 +50,14 @@ $serverDir = str_replace("\\", "/", customAction("mcservers", "serverDir", [$id]
                 </div>
             ';
         }
+        if(($serverInfo['version']['type'] ?? "") === "velocity"){
+            echo '
+                <div onclick="setContentPage(\'proxy\');">
+                    <img src="' . $filesUrl . '/img/routes.svg">
+                    <a>Proxy</a>
+                </div>
+            ';
+        }
         if($serverInfo['abilities']['plugins'] === true){
             echo '
                 <div onclick="setContentPage(\'plugins\');">
@@ -59,6 +67,10 @@ $serverDir = str_replace("\\", "/", customAction("mcservers", "serverDir", [$id]
             ';
         }
     ?>
+    <div onclick="setContentPage('backups');">
+        <img src="<?php echo $filesUrl; ?>/img/back-clock.png">
+        <a>Backups</a>
+    </div>
     <div onclick="setContentPage('actions');">
         <img src="<?php echo $filesUrl; ?>/img/settings.svg">
         <a>Actions</a>

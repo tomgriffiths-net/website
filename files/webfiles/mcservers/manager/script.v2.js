@@ -143,6 +143,11 @@ function showBackupStatus(job){
     let cancelButton = document.getElementById('homepage_cancelBackupButton');
     let text = "";
     if(job){
+        if(job['kind'] === "restart"){
+            status.textContent = job['phase'] === "waiting" ? "Restart in " + job['secondsLeft'] + "s" : "Restarting";
+            cancelButton.style.display = job['phase'] === "waiting" ? "" : "none";
+            return;
+        }
         let what = (job['auto'] ? "Automatic backup " : "Backup ") + job['name'];
         if(job['phase'] === "waiting"){
             let left = job['secondsLeft'];
@@ -339,4 +344,833 @@ function updateSpecialVersions(type){
     }
 
     ajax(url, "specialversions");
+}
+// Proxy page (Velocity servers)
+
+let proxyData = null;
+const proxyFixLabels = {
+    proxyForwardingMode: "Set it to modern",
+    proxySecret: "Make one",
+    proxyOnlineMode: "Turn it on",
+    proxyAddresses: "Update the ports",
+    onlineMode: "Turn it off",
+    serverIp: "Set it",
+    installPcf: "Install it from Modrinth",
+    pcfConfig: "Set it",
+    paperVelocity: "Set it",
+    restart: "Restart now"
+};
+
+function makeElement(tag, className, text){
+    let element = document.createElement(tag);
+    if(className){
+        element.className = className;
+    }
+    if(text !== undefined){
+        element.textContent = text;
+    }
+    return element;
+}
+function proxyPageInit(data){
+    proxyData = data;
+    proxySavedHostnames = data.routes.map(route => route.hostname.toLowerCase());
+    renderProxyRoutes();
+    renderProxyDefault();
+    renderProxyOthers();
+    loadProxyChecks();
+}
+function proxyServerSelect(selected, noneLabel){
+    let select = makeElement('select', 'form-select form-select-sm');
+    if(noneLabel !== null){
+        let none = makeElement('option', '', noneLabel);
+        none.value = "";
+        select.appendChild(none);
+    }
+    let found = false;
+    for(let server of proxyData.servers){
+        let option = makeElement('option', '', server.label);
+        option.value = server.ref;
+        if(server.ref === selected){
+            option.selected = true;
+            found = true;
+        }
+        select.appendChild(option);
+    }
+    // A server that no longer exists stays shown, so saving doesn't quietly change the route.
+    if(selected && !found){
+        let missing = makeElement('option', '', selected + " (not found)");
+        missing.value = selected;
+        missing.selected = true;
+        select.appendChild(missing);
+    }
+    return select;
+}
+function renderProxyRoutes(){
+    let rows = document.getElementById('proxyRoutesRows');
+    rows.replaceChildren();
+    proxyData.routes.forEach((route, index) => {
+        let row = makeElement('tr');
+        row.dataset.index = index;
+
+        let hostname = makeElement('input', 'form-control form-control-sm proxyHostname');
+        hostname.type = "text";
+        hostname.placeholder = "mc046.example.com";
+        hostname.spellcheck = false;
+        hostname.value = route.hostname;
+        let cell = makeElement('td');
+        cell.appendChild(hostname);
+        row.appendChild(cell);
+
+        cell = makeElement('td');
+        cell.appendChild(proxyServerList(route.servers, false));
+        row.appendChild(cell);
+
+        let remove = makeElement('button', 'btn btn-sm btn-outline-danger', "Remove");
+        remove.onclick = () => {
+            proxyData.routes = readProxyRoutes();
+            proxyData.routes.splice(index, 1);
+            renderProxyRoutes();
+        };
+        cell = makeElement('td', 'text-end text-nowrap');
+        if(proxyData.cloudflare){
+            let dns = makeElement('button', 'btn btn-sm btn-outline-info me-1 proxyDnsButton', "DNS");
+            dns.title = "Check this address in Cloudflare's DNS";
+            dns.onclick = () => {
+                let name = hostname.value.trim().toLowerCase();
+                if(name !== ""){
+                    showDnsPopup([name], false);
+                }
+            };
+            cell.appendChild(dns);
+        }
+        cell.appendChild(remove);
+        row.appendChild(cell);
+
+        rows.appendChild(row);
+    });
+    if(proxyData.routes.length === 0){
+        let row = makeElement('tr');
+        let cell = makeElement('td', 'text-secondary', "No routes yet.");
+        cell.colSpan = 3;
+        row.appendChild(cell);
+        rows.appendChild(row);
+    }
+}
+// An ordered list of servers: Velocity tries the first, then the next if it isn't running or turns the player away.
+function proxyServerList(servers, allowEmpty){
+    let list = makeElement('div', 'proxyServerList');
+    let items = makeElement('div', 'proxyServerListItems');
+    list.appendChild(items);
+
+    let updateButtons = () => {
+        let rows = items.querySelectorAll('.proxyServerListItem');
+        rows.forEach((row, index) => {
+            row.querySelector('.proxyListUp').disabled = index === 0;
+            row.querySelector('.proxyListDown').disabled = index === rows.length - 1;
+            row.querySelector('.proxyListRemove').disabled = !allowEmpty && rows.length === 1;
+            row.querySelector('.proxyListOrder').textContent = index === 0 ? "First" : "Then";
+        });
+        empty.hidden = rows.length > 0;
+    };
+    let addItem = (ref) => {
+        let row = makeElement('div', 'proxyServerListItem input-group input-group-sm');
+        row.appendChild(makeElement('span', 'input-group-text proxyListOrder'));
+        let select = proxyServerSelect(ref, null);
+        select.classList.add('proxyListServer');
+        row.appendChild(select);
+
+        let up = makeElement('button', 'btn btn-outline-secondary proxyListUp', "\u2191");
+        up.title = "Try this one earlier";
+        up.onclick = () => { items.insertBefore(row, row.previousElementSibling); updateButtons(); };
+        let down = makeElement('button', 'btn btn-outline-secondary proxyListDown', "\u2193");
+        down.title = "Try this one later";
+        down.onclick = () => { items.insertBefore(row.nextElementSibling, row); updateButtons(); };
+        let remove = makeElement('button', 'btn btn-outline-danger proxyListRemove', "\u00d7");
+        remove.title = "Remove from the list";
+        remove.onclick = () => { row.remove(); updateButtons(); };
+        for(let button of [up, down, remove]){
+            button.type = "button";
+            row.appendChild(button);
+        }
+        items.appendChild(row);
+    };
+
+    let empty = makeElement('div', 'text-secondary small mb-1', allowEmpty ? "None, players are turned away." : "");
+    list.appendChild(empty);
+    for(let ref of servers){
+        addItem(ref);
+    }
+    if(!allowEmpty && servers.length === 0){
+        addItem(proxyData.servers.length ? proxyData.servers[0].ref : "");
+    }
+
+    let add = makeElement('button', 'btn btn-sm btn-outline-light proxyListAdd', servers.length || !allowEmpty ? "Add a server to try next" : "Add a server");
+    add.type = "button";
+    add.onclick = () => {
+        // Suggest a server that isn't in the list yet.
+        let used = Array.from(items.querySelectorAll('.proxyListServer')).map(select => select.value);
+        let next = proxyData.servers.find(server => !used.includes(server.ref));
+        addItem(next ? next.ref : (proxyData.servers.length ? proxyData.servers[0].ref : ""));
+        add.textContent = "Add a server to try next";
+        updateButtons();
+    };
+    list.appendChild(add);
+    updateButtons();
+    return list;
+}
+function readServerList(list){
+    return Array.from(list.querySelectorAll('.proxyListServer')).map(select => select.value).filter(ref => ref !== "");
+}
+function renderProxyDefault(){
+    let holder = document.getElementById('proxyDefault');
+    let list = proxyServerList(proxyData.default, true);
+    list.id = "proxyDefaultList";
+    holder.replaceChildren(list);
+}
+function renderProxyOthers(){
+    let holder = document.getElementById('proxyOthers');
+    holder.replaceChildren();
+    if(proxyData.others.length === 0){
+        return;
+    }
+    holder.appendChild(makeElement('h5', '', "Other servers in velocity.toml"));
+    holder.appendChild(makeElement('p', 'text-secondary mb-2', "No route uses these, but players can still reach them with the /server command. Untick one to remove it when saving."));
+    for(let other of proxyData.others){
+        let line = makeElement('div', 'form-check');
+        let box = makeElement('input', 'form-check-input proxyKeep');
+        box.type = "checkbox";
+        box.checked = true;
+        box.value = other.name;
+        box.id = "proxyKeep_" + other.name;
+        let label = makeElement('label', 'form-check-label', other.name + " (" + other.address + ")");
+        label.htmlFor = box.id;
+        line.appendChild(box);
+        line.appendChild(label);
+        holder.appendChild(line);
+    }
+}
+function addProxyRoute(){
+    proxyData.routes = readProxyRoutes();
+    proxyData.routes.push({hostname: "", servers: []});
+    renderProxyRoutes();
+    let inputs = document.querySelectorAll('#proxyRoutesRows .proxyHostname');
+    if(inputs.length){
+        inputs[inputs.length - 1].focus();
+    }
+}
+function readProxyRoutes(){
+    let routes = [];
+    for(let row of document.querySelectorAll('#proxyRoutesRows tr')){
+        let hostname = row.querySelector('.proxyHostname');
+        if(!hostname){
+            continue;
+        }
+        routes.push({
+            hostname: hostname.value.trim(),
+            servers: readServerList(row.querySelector('.proxyServerList'))
+        });
+    }
+    return routes;
+}
+function showProxyMessage(holder, text, kind){
+    holder.replaceChildren(makeElement('div', 'text-' + kind, text));
+}
+function saveProxyRoutes(){
+    let result = document.getElementById('proxySaveResult');
+    let routes = readProxyRoutes().filter(route => route.hostname !== "");
+    let keep = Array.from(document.querySelectorAll('#proxyOthers .proxyKeep')).filter(box => box.checked).map(box => box.value);
+    let button = document.getElementById('proxySaveButton');
+    button.disabled = true;
+    showProxyMessage(result, "Saving...", "secondary");
+
+    fetch('/mcservers/api/?function=proxy_save_routes&id=' + serverId, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({routes: routes, default: readServerList(document.getElementById('proxyDefaultList')), keep: keep})
+    })
+        .then(response => response.json())
+        .then(saved => {
+            if(!saved.success){
+                showProxyMessage(result, "Not saved: " + saved.error, "danger");
+                return;
+            }
+            showProxyMessage(result, saved.reloaded ? "Saved, the proxy is using the new routes." : "Saved, the proxy uses them when it next starts.", "success");
+            for(let restartId of saved.restartNeeded || []){
+                let line = makeElement('div', 'mt-1', "Server " + restartId + " now only accepts players through the proxy, it needs a restart for that. ");
+                line.appendChild(restartButton(restartId));
+                result.appendChild(line);
+            }
+            // Removed servers are no longer "other" servers.
+            proxyData.others = proxyData.others.filter(other => keep.includes(other.name));
+            renderProxyOthers();
+            loadProxyChecks();
+
+            // Offer to add new addresses in the Cloudflare domain to its DNS.
+            let hostnames = routes.map(route => route.hostname.toLowerCase());
+            let added = hostnames.filter(name => !proxySavedHostnames.includes(name) && cloudflareHostname(name));
+            proxySavedHostnames = hostnames;
+            if(added.length){
+                showDnsPopup(added, true);
+            }
+        })
+        .catch(error => showProxyMessage(result, "Failed to save: " + error, "danger"))
+        .finally(() => button.disabled = false);
+}
+function restartButton(restartId){
+    let button = makeElement('button', 'btn btn-sm btn-warning', "Restart " + (restartId === serverId ? "the proxy" : restartId) + " now");
+    button.onclick = () => restartServer(restartId, button);
+    return button;
+}
+function restartServer(restartId, button){
+    button.disabled = true;
+    apiAction('/mcservers/api/?function=restart_server&id=' + restartId, error => {
+        if(error){
+            alert("Couldn't restart: " + error);
+            button.disabled = false;
+            return;
+        }
+        button.textContent = "Restarting, players get a 10 second warning";
+        let note = document.getElementById('proxyFixNote');
+        if(note && note.dataset.server === restartId){
+            setTimeout(() => note.remove(), 3000);
+        }
+        setTimeout(loadProxyChecks, 3000);
+    });
+}
+function loadProxyChecks(){
+    let holder = document.getElementById('proxyChecks');
+    if(!holder){
+        return;
+    }
+    fetch('/mcservers/api/?function=proxy_checks&id=' + serverId)
+        .then(response => response.json())
+        .then(result => {
+            if(!result.success){
+                showProxyMessage(holder, "Couldn't check: " + result.error, "danger");
+                return;
+            }
+            holder.replaceChildren();
+            let note = document.getElementById('proxyFixNote');
+            let noteServer = note ? result.checks.servers[note.dataset.server] : null;
+            if(noteServer && noteServer.checks.some(check => check.fix === "restart" || check.text === "It's running with its current settings")){
+                note.remove();
+            }
+            holder.appendChild(renderCheckGroup("This proxy", result.checks.proxy, null, result.proxyState, null));
+            let ids = Object.keys(result.checks.servers);
+            for(let id of ids){
+                let server = result.checks.servers[id];
+                holder.appendChild(renderCheckGroup("Server " + id + " - " + server.name + " (" + server.type + ", " + server.state + ")", server.checks, id, server.state, server.job));
+            }
+            if(ids.length === 0){
+                holder.appendChild(makeElement('p', 'text-secondary', "No routes use any of your mcservers servers yet."));
+            }
+        })
+        .catch(error => showProxyMessage(holder, "Couldn't check: " + error, "danger"));
+}
+function renderCheckGroup(title, checks, checkServerId, state, job){
+    let group = makeElement('div', 'proxyCheckGroup mb-3');
+    group.appendChild(makeElement('h6', 'mb-1', title));
+    let list = makeElement('ul', 'list-unstyled mb-0');
+    for(let check of checks){
+        let item = makeElement('li', 'proxyCheck');
+        let mark = check.ok ? "✓" : (check.level === "error" ? "✗" : (check.level === "info" ? "i" : "!"));
+        item.appendChild(makeElement('span', 'proxyCheckMark text-' + (check.ok ? "success" : (check.level === "error" ? "danger" : (check.level === "info" ? "info" : "warning"))), mark));
+        item.appendChild(makeElement('span', '', check.text));
+        if(!check.ok && check.fix){
+            if(check.fix === "restart" && job){
+                item.appendChild(makeElement('span', 'ms-2 text-secondary', job.kind === "restart" ? "(restart in " + job.secondsLeft + "s)" : "(a backup is waiting)"));
+            }
+            else if(check.fix === "restart"){
+                item.appendChild(document.createTextNode(" "));
+                item.appendChild(restartButton(checkServerId));
+            }
+            else{
+                let button = makeElement('button', 'btn btn-sm btn-outline-info ms-2', proxyFixLabels[check.fix] || "Fix it");
+                button.onclick = () => runProxyFix(check.fix, checkServerId, button, item);
+                item.appendChild(button);
+            }
+        }
+        list.appendChild(item);
+    }
+    group.appendChild(list);
+    return group;
+}
+function runProxyFix(fix, fixServerId, button, item){
+    button.disabled = true;
+    button.textContent = "Working...";
+    fetch('/mcservers/api/?function=proxy_fix&id=' + serverId + '&fix=' + encodeURIComponent(fix) + '&server=' + encodeURIComponent(fixServerId || ""))
+        .then(response => response.json())
+        .then(result => {
+            if(!result.success){
+                button.remove();
+                item.appendChild(makeElement('span', 'ms-2 text-danger', result.error));
+                return;
+            }
+            if(result.restart){
+                // One note, which the checks remove if they can show the restart themselves.
+                document.getElementById('proxyFixNote')?.remove();
+                let note = makeElement('div', 'mb-2', "Done. " + (result.restart === serverId ? "The proxy" : "Server " + result.restart) + " needs a restart for it. ");
+                note.id = "proxyFixNote";
+                note.dataset.server = result.restart;
+                note.appendChild(restartButton(result.restart));
+                document.getElementById('proxyChecks').before(note);
+            }
+            loadProxyChecks();
+        })
+        .catch(error => {
+            button.disabled = false;
+            button.textContent = proxyFixLabels[fix] || "Fix it";
+            alert("Failed: " + error);
+        });
+}
+
+// Backups page: the automatic backup schedule and the list of backups.
+let backupData = null;
+const backupDayNames = {mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun"};
+
+function backupPageInit(data){
+    backupData = data;
+    renderBackupSettings();
+    renderBackupList();
+}
+function backupField(labelText, input, help){
+    let row = makeElement('div', 'row mb-2 align-items-center');
+    let label = makeElement('label', 'col-sm-4 col-form-label', labelText);
+    if(input.id){
+        label.htmlFor = input.id;
+    }
+    row.appendChild(label);
+    let cell = makeElement('div', 'col-sm-8');
+    cell.appendChild(input);
+    if(help){
+        cell.appendChild(makeElement('div', 'form-text', help));
+    }
+    row.appendChild(cell);
+    return row;
+}
+function backupNumberInput(id, value, min, max, step){
+    let input = makeElement('input', 'form-control form-control-sm backupNumber');
+    input.type = "number";
+    input.id = id;
+    input.min = min;
+    input.max = max;
+    input.step = step;
+    input.value = value;
+    input.oninput = describeBackupKeep;
+    return input;
+}
+function backupSwitch(id, checked, text){
+    let holder = makeElement('div', 'form-check form-switch');
+    let box = makeElement('input', 'form-check-input');
+    box.type = "checkbox";
+    box.role = "switch";
+    box.id = id;
+    box.checked = checked;
+    let label = makeElement('label', 'form-check-label', text);
+    label.htmlFor = id;
+    holder.appendChild(box);
+    holder.appendChild(label);
+    return holder;
+}
+function renderBackupSettings(){
+    let settings = backupData.settings;
+    let holder = document.getElementById('backupSettings');
+    holder.replaceChildren();
+
+    let enabled = backupSwitch('backupEnabled', settings.enabled, "Back this server up automatically");
+    enabled.querySelector('input').onchange = updateBackupEnabled;
+    holder.appendChild(enabled);
+    holder.appendChild(makeElement('div', 'mb-3 mt-1', ""));
+    holder.lastChild.id = "backupNext";
+
+    let schedule = makeElement('div', 'backupSchedule');
+    schedule.id = "backupSchedule";
+
+    let time = makeElement('input', 'form-control form-control-sm');
+    time.type = "time";
+    time.id = "backupTime";
+    time.value = settings.time;
+    time.style.maxWidth = "140px";
+    schedule.appendChild(backupField("Time", time, "In the time zone of the computer running the servers (" + backupData.timeZone + ")."));
+
+    let days = makeElement('div', 'backupDays');
+    for(let day of Object.keys(backupDayNames)){
+        let check = makeElement('div', 'form-check form-check-inline');
+        let box = makeElement('input', 'form-check-input backupDay');
+        box.type = "checkbox";
+        box.value = day;
+        box.id = "backupDay_" + day;
+        box.checked = settings.days.includes(day);
+        box.onchange = describeBackupKeep;
+        let label = makeElement('label', 'form-check-label', backupDayNames[day]);
+        label.htmlFor = box.id;
+        check.appendChild(box);
+        check.appendChild(label);
+        days.appendChild(check);
+    }
+    schedule.appendChild(backupField("Days", days));
+
+    let keep = makeElement('div', 'backupKeep');
+    for(let [tier, text] of [["daily", "days"], ["weekly", "weeks"], ["monthly", "months"]]){
+        let group = makeElement('div', 'input-group input-group-sm backupKeepGroup');
+        group.appendChild(backupNumberInput("backupKeep_" + tier, settings.keep[tier], 0, 1000, 1));
+        group.appendChild(makeElement('span', 'input-group-text', text));
+        keep.appendChild(group);
+    }
+    let keepText = makeElement('div', 'form-text');
+    keepText.id = "backupKeepText";
+    let keepRow = backupField("Keep the newest backup from the last", keep);
+    keepRow.querySelector('.col-sm-8').appendChild(keepText);
+    schedule.appendChild(keepRow);
+
+    let size = backupNumberInput("backupMaxSize", settings.maxSizeGB, 0, 100000, "any");
+    size.style.maxWidth = "140px";
+    schedule.appendChild(backupField("Size limit (GB)", size, "The oldest automatic backups are deleted to keep them all under this, the newest is always kept. 0 for no limit."));
+
+    let warn = backupNumberInput("backupWarn", settings.warnPlayersMinutes, 0, 120, "any");
+    warn.style.maxWidth = "140px";
+    schedule.appendChild(backupField("Warn players (minutes)", warn, "How long before a running server stops for its backup players are told."));
+
+    schedule.appendChild(backupField("", backupSwitch('backupSkipUnused', settings.skipIfUnused, "Skip the backup if the server hasn't been started since its last one")));
+    holder.appendChild(schedule);
+
+    updateBackupEnabled();
+}
+function updateBackupEnabled(){
+    let enabled = document.getElementById('backupEnabled').checked;
+    document.getElementById('backupSchedule').classList.toggle('backupDisabled', !enabled);
+    for(let input of document.querySelectorAll('#backupSchedule input')){
+        input.disabled = !enabled;
+    }
+    let next = document.getElementById('backupNext');
+    if(!enabled){
+        next.className = "mb-3 mt-1 text-secondary";
+        next.textContent = "Automatic backups are off.";
+    }
+    else{
+        next.className = "mb-3 mt-1";
+        next.textContent = backupData.nextText ? "Next automatic backup: " + backupData.nextText : "Save to see when the next automatic backup is.";
+    }
+    describeBackupKeep();
+}
+// Says in words what the keep numbers mean.
+function describeBackupKeep(){
+    let text = document.getElementById('backupKeepText');
+    if(!text){
+        return;
+    }
+    let value = id => Math.max(0, parseInt(document.getElementById(id).value) || 0);
+    let daily = value('backupKeep_daily'), weekly = value('backupKeep_weekly'), monthly = value('backupKeep_monthly');
+    let total = daily + weekly + monthly;
+    let days = document.querySelectorAll('.backupDay:checked').length;
+    let parts = [];
+    if(daily){
+        parts.push("the newest backup of each of the last " + daily + (daily === 1 ? " day that has one" : " days that have one"));
+    }
+    if(weekly){
+        parts.push((daily ? "then " : "") + "of " + weekly + " more week" + (weekly === 1 ? "" : "s"));
+    }
+    if(monthly){
+        parts.push((daily || weekly ? "then " : "") + "of " + monthly + " more month" + (monthly === 1 ? "" : "s"));
+    }
+    if(total === 0){
+        text.textContent = "Keep at least one.";
+        text.className = "form-text text-danger";
+        return;
+    }
+    text.className = "form-text";
+    text.textContent = "Keeps up to " + total + " automatic backup" + (total === 1 ? "" : "s") + ": " + parts.join(", ") + "."
+        + (days === 0 ? " Pick at least one day above." : "");
+}
+function readBackupSettings(){
+    let number = id => Number(document.getElementById(id).value);
+    // Not parseInt, so 1.5 is refused rather than quietly saved as 1.
+    let whole = id => Number(document.getElementById(id).value);
+    return {
+        enabled: document.getElementById('backupEnabled').checked,
+        time: document.getElementById('backupTime').value,
+        days: Array.from(document.querySelectorAll('.backupDay:checked')).map(box => box.value),
+        keep: {daily: whole('backupKeep_daily'), weekly: whole('backupKeep_weekly'), monthly: whole('backupKeep_monthly')},
+        maxSizeGB: number('backupMaxSize'),
+        warnPlayersMinutes: number('backupWarn'),
+        skipIfUnused: document.getElementById('backupSkipUnused').checked
+    };
+}
+function saveBackupSettings(){
+    let result = document.getElementById('backupSaveResult');
+    let button = document.getElementById('backupSaveButton');
+    let settings = readBackupSettings();
+    if(settings.enabled){
+        for(let [key, value] of [["daily", settings.keep.daily], ["weekly", settings.keep.weekly], ["monthly", settings.keep.monthly]]){
+            if(!Number.isInteger(value)){
+                showProxyMessage(result, "The number of " + key + " backups to keep must be a whole number.", "danger");
+                return;
+            }
+        }
+    }
+    else{
+        // Only turning them off: the other settings stay as they were.
+        settings = {enabled: false};
+    }
+    button.disabled = true;
+    showProxyMessage(result, "Saving...", "secondary");
+    result.firstChild.classList.add('d-inline');
+    fetch('/mcservers/api/?function=backup_settings_save&id=' + serverId, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(settings)
+    })
+        .then(response => response.json())
+        .then(saved => {
+            if(!saved.success){
+                showProxyMessage(result, "Not saved: " + saved.error, "danger");
+                return;
+            }
+            if(saved.overview){
+                backupData = saved.overview;
+                renderBackupSettings();
+                renderBackupList();
+            }
+            showProxyMessage(result, "Saved.", "success");
+        })
+        .catch(error => showProxyMessage(result, "Failed to save: " + error, "danger"))
+        .finally(() => {
+            button.disabled = false;
+            if(result.firstChild){
+                result.firstChild.classList.add('d-inline');
+            }
+        });
+}
+function formatBackupSize(bytes){
+    if(bytes >= 1024 ** 3){
+        return (bytes / 1024 ** 3).toFixed(2) + " GB";
+    }
+    if(bytes >= 1024 ** 2){
+        return (bytes / 1024 ** 2).toFixed(1) + " MB";
+    }
+    return Math.max(1, Math.round(bytes / 1024)) + " KB";
+}
+function renderBackupList(){
+    let holder = document.getElementById('backupList');
+    holder.replaceChildren();
+    let backups = backupData.backups;
+    if(backups.length === 0){
+        holder.appendChild(makeElement('p', 'text-secondary', "This server has no backups yet."));
+        return;
+    }
+    let autoSize = backups.filter(b => b.auto).reduce((sum, b) => sum + b.size, 0);
+    let allSize = backups.reduce((sum, b) => sum + b.size, 0);
+    holder.appendChild(makeElement('p', 'mb-2', backups.length + " backup" + (backups.length === 1 ? "" : "s") + ", " + formatBackupSize(allSize) + " (automatic ones: " + formatBackupSize(autoSize) + ")."));
+
+    let table = makeElement('table', 'table table-dark table-sm align-middle');
+    let head = makeElement('tr');
+    for(let title of ["Name", "Made", "Size", "Kind", ""]){
+        head.appendChild(makeElement('th', '', title));
+    }
+    table.appendChild(makeElement('thead')).appendChild(head);
+    let body = makeElement('tbody');
+    for(let backup of backups){
+        let row = makeElement('tr');
+        row.appendChild(makeElement('td', 'text-break', backup.name));
+        row.appendChild(makeElement('td', 'text-nowrap', backup.date));
+        row.appendChild(makeElement('td', 'text-nowrap', formatBackupSize(backup.size)));
+        row.appendChild(makeElement('td', '', backup.auto ? "Automatic" : "By hand"));
+        let note = makeElement('td', 'small');
+        if(backup.auto && !backup.kept){
+            note.textContent = "Deleted after the next automatic backup";
+            note.classList.add('text-warning');
+        }
+        else if(!backup.auto){
+            note.textContent = "Never deleted automatically";
+            note.classList.add('text-secondary');
+        }
+        row.appendChild(note);
+        body.appendChild(row);
+    }
+    table.appendChild(body);
+    holder.appendChild(table);
+}
+
+// Cloudflare DNS for proxy addresses
+let proxySavedHostnames = [];
+function cloudflareHostname(hostname){
+    let cloudflare = proxyData.cloudflare;
+    return Boolean(cloudflare) && hostname.endsWith("." + cloudflare.zone) && hostname !== cloudflare.target;
+}
+function dnsModal(){
+    let modal = document.getElementById('proxyDnsModal');
+    if(modal){
+        return modal;
+    }
+    modal = makeElement('div', 'modal fade');
+    modal.id = "proxyDnsModal";
+    modal.tabIndex = -1;
+    let dialog = makeElement('div', 'modal-dialog modal-lg');
+    let content = makeElement('div', 'modal-content text-bg-dark border-secondary');
+    let header = makeElement('div', 'modal-header');
+    header.appendChild(makeElement('h5', 'modal-title', "Add to Cloudflare?"));
+    let close = makeElement('button', 'btn-close btn-close-white');
+    close.type = "button";
+    close.dataset.bsDismiss = "modal";
+    header.appendChild(close);
+    let body = makeElement('div', 'modal-body');
+    body.id = "proxyDnsBody";
+    let footer = makeElement('div', 'modal-footer');
+    let later = makeElement('button', 'btn btn-outline-secondary', "Not now");
+    later.type = "button";
+    later.id = "proxyDnsLater";
+    later.dataset.bsDismiss = "modal";
+    let add = makeElement('button', 'btn btn-primary', "Add to Cloudflare");
+    add.type = "button";
+    add.id = "proxyDnsAdd";
+    footer.appendChild(later);
+    footer.appendChild(add);
+    content.appendChild(header);
+    content.appendChild(body);
+    content.appendChild(footer);
+    dialog.appendChild(content);
+    modal.appendChild(dialog);
+    document.body.appendChild(modal);
+    return modal;
+}
+// Checks addresses in Cloudflare and offers to add the missing ones as aliases of the main address (such as mc.example.com).
+// After saving (onlyIfNeeded) nothing is shown unless there is something to add.
+function showDnsPopup(hostnames, onlyIfNeeded){
+    let modalElement = dnsModal();
+    let modal = bootstrap.Modal.getOrCreateInstance(modalElement);
+    let body = document.getElementById('proxyDnsBody');
+    let add = document.getElementById('proxyDnsAdd');
+    let later = document.getElementById('proxyDnsLater');
+    let cloudflare = proxyData.cloudflare;
+    add.hidden = true;
+    later.textContent = "Close";
+    body.replaceChildren(makeElement('p', 'text-secondary', "Checking Cloudflare..."));
+    if(!onlyIfNeeded){
+        modal.show();
+    }
+
+    fetch('/mcservers/api/?function=proxy_dns_status&id=' + serverId, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({hostnames: hostnames})
+    })
+        .then(response => response.json())
+        .then(data => {
+            if(!data.success){
+                if(!onlyIfNeeded){
+                    body.replaceChildren(makeElement('p', 'text-danger', data.error));
+                }
+                return;
+            }
+            let needsSrv = cloudflare.port !== 25565;
+            let addable = [];
+            body.replaceChildren();
+            let intro = makeElement('p', '', "");
+            body.appendChild(intro);
+            let list = makeElement('div', '');
+            body.appendChild(list);
+
+            for(let status of data.statuses){
+                let line = makeElement('div', 'mb-2');
+                let missingSrv = needsSrv && status.srv && status.srv.length === 0;
+                if(!status.success){
+                    line.appendChild(makeElement('div', 'text-danger', status.hostname + ": " + status.error));
+                }
+                else if(!status.inZone){
+                    line.appendChild(makeElement('div', 'text-secondary', status.hostname + " isn't part of " + data.zone + "."));
+                }
+                else if(status.aliasDone && !missingSrv){
+                    line.appendChild(makeElement('div', 'text-success', "✓ " + status.hostname + " already points at " + data.target + "."));
+                }
+                else if(!status.aliasDone && status.records.length){
+                    let existing = status.records.map(record => record.type + " → " + record.content).join(", ");
+                    line.appendChild(makeElement('div', 'text-warning', status.hostname + " already has DNS records (" + existing + "), so it is left as it is."));
+                }
+                else if(status.targetRecords.length === 0){
+                    line.appendChild(makeElement('div', 'text-danger', data.target + " has no DNS records, so there is nothing to point " + status.hostname + " at."));
+                }
+                else if(status.targetProxied){
+                    line.appendChild(makeElement('div', 'text-danger', data.target + " goes through Cloudflare's proxy (orange cloud), which doesn't pass Minecraft connections. Set it to DNS only to add aliases of it."));
+                }
+                else{
+                    let check = makeElement('div', 'form-check');
+                    let box = makeElement('input', 'form-check-input proxyDnsHostname');
+                    box.type = "checkbox";
+                    box.checked = true;
+                    box.value = status.hostname;
+                    box.id = "proxyDns_" + status.hostname.replace(/[^a-z0-9]/g, "_");
+                    let parts = [];
+                    if(!status.aliasDone){
+                        parts.push("a CNAME record pointing it at " + data.target);
+                    }
+                    if(missingSrv){
+                        parts.push("an SRV record for port " + cloudflare.port);
+                    }
+                    let label = makeElement('label', 'form-check-label', "");
+                    label.htmlFor = box.id;
+                    label.appendChild(makeElement('strong', '', status.hostname));
+                    label.appendChild(document.createTextNode(": " + parts.join(" and ")));
+                    check.appendChild(box);
+                    check.appendChild(label);
+                    line.appendChild(check);
+                    addable.push(status.hostname);
+                }
+                list.appendChild(line);
+            }
+
+            if(addable.length){
+                intro.textContent = (addable.length === 1 ? "This address isn't" : "These addresses aren't") + " in " + data.zone + "'s DNS yet. Players can only use " + (addable.length === 1 ? "it" : "them") + " once " + (addable.length === 1 ? "it is" : "they are") + ":";
+                body.appendChild(makeElement('p', 'text-secondary small mt-3 mb-0', "The records are DNS only (grey cloud), as Cloudflare's proxy doesn't pass Minecraft connections. They usually work within a few minutes."));
+                add.hidden = false;
+                add.disabled = false;
+                later.textContent = "Not now";
+                add.onclick = () => addDnsRecords(add, later);
+                modal.show();
+            }
+            else if(!onlyIfNeeded){
+                intro.textContent = "Nothing to add.";
+            }
+        })
+        .catch(error => {
+            if(!onlyIfNeeded){
+                body.replaceChildren(makeElement('p', 'text-danger', "Failed to check Cloudflare: " + error));
+            }
+        });
+}
+async function addDnsRecords(add, later){
+    let boxes = Array.from(document.querySelectorAll('.proxyDnsHostname')).filter(box => box.checked);
+    if(boxes.length === 0){
+        return;
+    }
+    add.disabled = true;
+    later.disabled = true;
+    for(let box of boxes){
+        box.disabled = true;
+        let line = box.closest('.mb-2');
+        let result = makeElement('div', 'small text-secondary ms-4', "Adding...");
+        line.appendChild(result);
+        try{
+            let response = await fetch('/mcservers/api/?function=proxy_dns_add&id=' + serverId, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({hostname: box.value})
+            });
+            let added = await response.json();
+            if(added.success){
+                result.className = "small text-success ms-4";
+                result.textContent = added.created.length ? "Added: " + added.created.join(", ") : "Nothing needed adding.";
+            }
+            else{
+                result.className = "small text-danger ms-4";
+                result.textContent = added.error + (added.created && added.created.length ? " (added: " + added.created.join(", ") + ")" : "");
+            }
+        }
+        catch(error){
+            result.className = "small text-danger ms-4";
+            result.textContent = "Failed: " + error;
+        }
+    }
+    add.hidden = true;
+    later.disabled = false;
+    later.textContent = "Close";
 }

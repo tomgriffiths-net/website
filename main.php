@@ -758,7 +758,76 @@ class website{
             }
         }
 
+        if($update){
+            self::addNewNavButtons($webDir);
+        }
+
         return true;
+    }
+    /**
+     * Updates keep the site's own navbars, so buttons added to the built in navbars in a newer version are added to them here.
+     * Each button is only offered once (remembered in localdata/navButtonsOffered.json), so one you remove stays removed.
+     * Navbars the site doesn't have yet are copied in whole.
+     */
+    private static function addNewNavButtons(string $webDir):void{
+        $defaultsDir = self::path(__DIR__, 'files', 'webfiles-data', 'headers');
+        $headersDir = self::path($webDir, 'localdata', 'headers');
+        $offeredFile = self::path($webDir, 'localdata', 'navButtonsOffered.json');
+        $offered = is_file($offeredFile) ? json::readFile($offeredFile, false) : [];
+        if(!is_array($offered)){
+            $offered = [];
+        }
+        $buttonKey = fn(array $button) => is_string($button['link'] ?? null) ? $button['link'] : "name:" . (string) ($button['name'] ?? "");
+
+        foreach(glob(self::path($defaultsDir, "*.json")) ?: [] as $defaultFile){
+            $headerId = basename($defaultFile, ".json");
+            $default = json::readFile($defaultFile, false);
+            if(!is_array($default) || !is_array($default['buttons'] ?? null)){
+                continue;
+            }
+            $defaultKeys = array_map($buttonKey, array_filter($default['buttons'], 'is_array'));
+            $localFile = self::path($headersDir, basename($defaultFile));
+
+            if(!is_file($localFile)){
+                if(files::ensureFolder($headersDir) && @copy($defaultFile, $localFile)){
+                    $offered[$headerId] = array_values(array_unique(array_merge($offered[$headerId] ?? [], $defaultKeys)));
+                }
+                continue;
+            }
+
+            $local = json::readFile($localFile, false);
+            if(!is_array($local) || !is_array($local['buttons'] ?? null) || !array_is_list($local['buttons'])){
+                continue;
+            }
+            $have = array_map($buttonKey, array_filter($local['buttons'], 'is_array'));
+            $added = [];
+            foreach($default['buttons'] as $button){
+                if(!is_array($button)){
+                    continue;
+                }
+                $key = $buttonKey($button);
+                if(in_array($key, $offered[$headerId] ?? [], true)){
+                    continue;
+                }
+                $offered[$headerId][] = $key;
+                if(!in_array($key, $have, true)){
+                    $local['buttons'][] = $button;
+                    $added[] = (string) ($button['name'] ?? $key);
+                }
+            }
+            if($added !== []){
+                if(json::writeFile($localFile, $local, true)){
+                    mklog(1, "Added " . implode(", ", $added) . " to the " . $headerId . " navbar");
+                }
+                else{
+                    mklog(2, "Failed to add new buttons to the " . $headerId . " navbar");
+                }
+            }
+        }
+
+        if(!json::writeFile($offeredFile, $offered, true)){
+            mklog(2, "Failed to save " . $offeredFile);
+        }
     }
     /**
      * Copies everything in a folder into another folder, making it if needed. Files already there are replaced.

@@ -1,0 +1,28 @@
+#whitelistPage{
+    max-width: 1300px;
+    margin: 15px;
+}
+.whitelistServer{
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 10px;
+    border-radius: 5px;
+    background-color: rgb(47, 49, 51);
+    margin-bottom: 6px;
+}
+.whitelistServer .whitelistServerName{
+    flex-grow: 1;
+    min-width: 0;
+}
+.whitelistServerBadge{
+    font-weight: normal;
+    margin: 1px 2px;
+}
+.whitelistTick{
+    display: inline-block;
+    min-width: 48%;
+}
+.whitelistOff{
+    opacity: 0.6;
+}
