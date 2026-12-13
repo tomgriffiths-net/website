@@ -109,15 +109,6 @@ body {
 .usageBarText > a{
     color:black !important;
 }
-#statebutton{
-    position:relative;
-    top:-2px;
-    width: 150px;
-    border-radius:4px;
-    height:83px;
-    border-style:none;
-    background-color:lightgrey;
-}
 
 #homepage_mainServerUsageBars > div{
     margin-bottom:5px;
@@ -249,4 +240,183 @@ body {
 }
 .backupDisabled{
     opacity: 0.5;
+}
+
+/* Shared look of the manager pages */
+#sidebar{
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    overflow-y: auto;
+    padding-bottom: 10px;
+}
+#sidebar > #sidebarHeader{
+    display: block;
+    height: auto;
+    cursor: default;
+    padding: 6px 10px 8px 10px;
+    margin-bottom: 2px;
+    border-bottom: 1px solid #3a3d41;
+    border-radius: 0;
+    width: 250px;
+}
+#sidebar > #sidebarHeader:hover{
+    background-color: inherit;
+}
+#sidebarServerName{
+    font-size: 1.1rem;
+    font-weight: 600;
+}
+#sidebar > div.active{
+    background-color: #3b3f44;
+    box-shadow: inset 3px 0 0 #0d6efd;
+}
+.mcsPage{
+    max-width: 1000px;
+}
+.mcsCard{
+    background-color: #2b2d30;
+    border: 1px solid #3a3d41;
+    border-radius: 8px;
+    padding: 14px 16px;
+    margin-bottom: 14px;
+}
+.mcsDanger{
+    border-color: rgba(220, 53, 69, 0.5);
+}
+.mcsForm{
+    max-width: 480px;
+}
+.mcsCode{
+    background-color: #1c1e20;
+    border: 1px solid #3a3d41;
+    border-radius: 6px;
+    padding: 10px;
+    white-space: pre-wrap;
+    word-break: break-all;
+    font-size: 0.8rem;
+    color: #cfd3d7;
+    max-height: 360px;
+    overflow-y: auto;
+}
+
+/* Home page usage bars */
+.usageRow{
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 26px;
+}
+.usageLabel{
+    width: 62px;
+    color: #adb5bd;
+}
+.usageProgress{
+    flex: 1;
+    height: 14px;
+    background-color: #1c1e20;
+}
+.usageProgress .progress-bar{
+    transition: width 0.4s ease;
+}
+.usageValue{
+    min-width: 130px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+#homepage_mainServerUsageBars > div{
+    height: 26px;
+    margin-bottom: 4px;
+}
+#homepage_mainStateButtonDiv{
+    width: 160px;
+}
+#statebutton{
+    width: 100%;
+    height: 60px;
+    font-size: 1.15rem;
+}
+
+/* server.properties */
+.propertiesTable .propertyName{
+    width: 45%;
+}
+.propertiesTable .propertyValue{
+    width: 300px;
+}
+.propertiesTable code{
+    color: #e9ecef;
+}
+.propertiesSave{
+    position: sticky;
+    bottom: -10px;
+    padding: 10px 0 20px 0;
+    background-color: #242324;
+}
+
+/* Modrinth */
+.modrinthResult{
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background-color: #2b2d30;
+    border: 1px solid #3a3d41;
+    border-radius: 8px;
+    padding: 10px;
+    margin-bottom: 8px;
+}
+.modrinthIcon{
+    width: 64px;
+    height: 64px;
+    border-radius: 8px;
+    object-fit: cover;
+    background-color: #1c1e20;
+    flex-shrink: 0;
+}
+.modrinthText{
+    flex: 1;
+    min-width: 0;
+}
+.modrinthTitle{
+    font-size: 1.05rem;
+    font-weight: 500;
+}
+.modrinthDescription{
+    color: #adb5bd;
+    font-size: 0.85rem;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+}
+.modrinthStats{
+    display: flex;
+    gap: 16px;
+    color: #adb5bd;
+    font-size: 0.8rem;
+    margin-top: 4px;
+}
+.modrinthAdd{
+    flex-shrink: 0;
+}
+
+/* Settings page */
+.settingInput{
+    max-width: 340px;
+}
+.settingInputGroup{
+    max-width: 220px;
+}
+.settingChanged{
+    border-color: #ffc107 !important;
+    box-shadow: 0 0 0 0.15rem rgba(255, 193, 7, 0.25);
+}
+.form-check-input.settingChanged{
+    box-shadow: 0 0 0 0.2rem rgba(255, 193, 7, 0.5);
+}
+.settingsSaveBar{
+    position: sticky;
+    bottom: -10px;
+    padding: 10px 0 20px 0;
+    background-color: #242324;
 }

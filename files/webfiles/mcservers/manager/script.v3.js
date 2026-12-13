@@ -6,9 +6,14 @@ let commandHistoryIndex = 0;
 const consoleMaxLines = 2000;
 let serverInfo = JSON.parse(ajax_mcserver('/mcservers/api/?function=serverInfo&id=' + serverId));
 
-function setContentPage(pageName){
+function setContentPage(pageName, extraQuery=""){
     document.getElementById('contentPageName').textContent = pageName;
-    ajax('/mcservers/api/?function=manager_page_' + encodeURIComponent(pageName) + '&id=' + serverId,'content');
+    // The sidebar item of the page (or of the page it belongs to, such as mods for mods_addnew) is highlighted.
+    let section = pageName.replace(/_addnew$/, "").replace(/^runtime_serverproperties$/, "runtime").replace(/^update$/, "actions");
+    for(let item of document.querySelectorAll('#sidebar [data-page]')){
+        item.classList.toggle('active', item.dataset.page === section);
+    }
+    ajax('/mcservers/api/?function=manager_page_' + encodeURIComponent(pageName) + '&id=' + serverId + extraQuery,'content');
 }
 function currentPage(){
     let page = document.getElementById('contentPageName');
@@ -44,62 +49,42 @@ function updateServerStats(){
         .catch(error => console.log("Failed to get server stats: " + error))
         .finally(() => setTimeout(updateServerStats, 1000));
 }
+const homeStateLooks = {
+    stopped: {text: "Start Server", className: "btn-success"},
+    starting: {text: "Starting...", className: "btn-warning", busy: true},
+    online: {text: "Stop Server", className: "btn-danger"},
+    stopping: {text: "Stopping...", className: "btn-warning", busy: true},
+    backup: {text: "Backing up", className: "btn-info", busy: true}
+};
+function formatMB(mb){
+    return mb >= 1024 ? (mb / 1024).toFixed(1) + " GB" : Math.round(mb) + " MB";
+}
+function setUsageBar(bar, percent){
+    bar.style.width = Math.min(100, Math.max(0, percent)) + "%";
+    bar.classList.toggle('bg-success', percent <= 75);
+    bar.classList.toggle('bg-warning', percent > 75 && percent <= 90);
+    bar.classList.toggle('bg-danger', percent > 90);
+}
+function setHomeState(state){
+    let statebutton = document.getElementById('statebutton');
+    let look = homeStateLooks[state] || {text: "Unknown", className: "btn-secondary", busy: true};
+    statebutton.dataset.state = state;
+    statebutton.className = "btn " + look.className;
+    statebutton.textContent = look.text;
+    statebutton.disabled = Boolean(look.busy);
+}
 function showServerStats(stats){
-    let memoryPercent = (stats['memory']/serverInfo['run']['maxMem'])*100;
     let memoryUsageBar = document.getElementById('servermemoryusage');
     if(!memoryUsageBar){
         return;
     }
-    memoryUsageBar.style.width = memoryPercent + "%";
-    if(memoryPercent > 90){
-        memoryUsageBar.style.backgroundColor = "red";
-    }
-    else if(memoryPercent > 75){
-        memoryUsageBar.style.backgroundColor = "orange";
-    }
-    else{
-        memoryUsageBar.style.backgroundColor = "lime";
-    }
-    document.getElementById('servermemorytext').textContent = "Memory: " + Math.round(memoryPercent) + "%";
-
-    let cpuUsageBar = document.getElementById('servercpuusage');
-    cpuUsageBar.style.width = stats['cpu'] + "%";
-    if(stats['cpu'] > 90){
-        cpuUsageBar.style.backgroundColor = "red";
-    }
-    else if(stats['cpu'] > 80){
-        cpuUsageBar.style.backgroundColor = "orange";
-    }
-    else{
-        cpuUsageBar.style.backgroundColor = "lime";
-    }
-    document.getElementById('servercputext').textContent = "CPU: " + Math.round(stats['cpu']) + "%";
-
-    let statebutton = document.getElementById('statebutton');
-    if(stats['state'] === "stopped"){
-        statebutton.style.backgroundColor = "red";
-        statebutton.innerHTML = "Start Server";
-    }
-    else if(stats['state'] === "starting"){
-        statebutton.style.backgroundColor = "orange";
-        statebutton.innerHTML = "Starting...";
-    }
-    else if(stats['state'] === "online"){
-        statebutton.style.backgroundColor = "lime";
-        statebutton.innerHTML = "Stop Server";
-    }
-    else if(stats['state'] === "stopping"){
-        statebutton.style.backgroundColor = "orange";
-        statebutton.innerHTML = "Stopping...";
-    }
-    else if(stats['state'] === "backup"){
-        statebutton.style.backgroundColor = "blue";
-        statebutton.innerHTML = "Backing up";
-    }
-    else{
-        statebutton.style.backgroundColor = "lightgrey";
-        statebutton.innerHTML = "Unknown";
-    }
+    let maxMem = serverInfo['run']['maxMem'] || 0;
+    let memory = stats['memory'] || 0;
+    setUsageBar(memoryUsageBar, maxMem ? memory / maxMem * 100 : 0);
+    document.getElementById('servermemorytext').textContent = formatMB(memory) + (maxMem ? " / " + formatMB(maxMem) : "");
+    setUsageBar(document.getElementById('servercpuusage'), stats['cpu'] || 0);
+    document.getElementById('servercputext').textContent = Math.round(stats['cpu'] || 0) + "%";
+    setHomeState(stats['state']);
 
     let job = stats['backupJob'] || null;
     let state = stats['state'];
@@ -170,18 +155,43 @@ function showBackupStatus(job){
 }
 function changeState(){
     const statebutton = document.getElementById('statebutton');
-    if(statebutton.innerHTML === "Stop Server"){
-        statebutton.innerHTML = "Stopping...";
-        statebutton.style.backgroundColor = "orange";
-        ajax_mcserver('/mcservers/api/?function=stop_server&id=' + serverId);
+    let state = statebutton.dataset.state;
+    if(state === "online"){
+        setHomeState("stopping");
+        fetch('/mcservers/api/?function=stop_server&id=' + serverId);
     }
-    else if(statebutton.innerHTML === "Start Server"){
-        statebutton.innerHTML = "Starting...";
-        statebutton.style.backgroundColor = "orange";
-        ajax_mcserver('/mcservers/api/?function=start_server&id=' + serverId);
+    else if(state === "stopped"){
+        setHomeState("starting");
+        fetch('/mcservers/api/?function=start_server&id=' + serverId);
     }
-    else{
-        
+}
+// Copies text, also where the clipboard API isn't allowed (pages not on https or localhost).
+function copyText(text, button){
+    let done = () => {
+        if(button){
+            let old = button.innerHTML;
+            button.textContent = "Copied";
+            setTimeout(() => button.innerHTML = old, 1500);
+        }
+    };
+    if(navigator.clipboard && window.isSecureContext){
+        navigator.clipboard.writeText(text).then(done);
+        return;
+    }
+    let area = document.createElement('textarea');
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+    done();
+}
+function filterProperties(text){
+    text = text.trim().toLowerCase();
+    for(let row of document.querySelectorAll('.propertyRow')){
+        row.hidden = text !== "" && !row.textContent.toLowerCase().includes(text) && !row.dataset.name.includes(text);
     }
 }
 //
@@ -302,10 +312,15 @@ function modrinthContentSearch(){
     var query = document.getElementById('modrinthContentSearchBar').value;
     ajax('/mcservers/api/?function=modrinthContentSearch&id=' + serverId + '&type=' + modrinthContentType + '&query=' + encodeURIComponent(query),'modrinthContentSearchResults',0);
 }
+function modrinthBackToSearch(){
+    let bar = document.getElementById('modrinthContentSearchBar');
+    bar.disabled = false;
+    bar.value = "";
+    document.getElementById('modrinthContentSearchButton').disabled = false;
+    modrinthContentSearch();
+}
 function modrinthContentLoadResultVersions(projectId,projectNameEncoded){
-    document.getElementById('modrinthContentSearchButton').removeAttribute('onclick');
-    document.getElementById('modrinthContentSearchBar').removeAttribute('onkeyup');
-    document.getElementById('modrinthContentSearchButtonImage').style.opacity = "50%";
+    document.getElementById('modrinthContentSearchButton').disabled = true;
     document.getElementById('modrinthContentSearchBar').disabled = true;
     document.getElementById('modrinthContentSearchBar').value = decodeInString(projectNameEncoded);
     ajax('/mcservers/api/?function=modrinthContentLoadResultVersions&id=' + serverId + '&projectId=' + encodeURIComponent(projectId) + '&type=' + modrinthContentType,'modrinthContentSearchResults',0);
@@ -313,9 +328,7 @@ function modrinthContentLoadResultVersions(projectId,projectNameEncoded){
 function modrinthContentApply(projectId, projectVersion){
     ajax('/mcservers/api/?function=modrinthContentApply&id=' + serverId + '&projectId=' + encodeURIComponent(projectId) + '&projectVersion=' + encodeURIComponent(projectVersion) + '&type=' + modrinthContentType,'modrinthContentSearchResults',0);
     setTimeout(() => {
-        document.getElementById('modrinthContentSearchButton').onclick = function (){modrinthContentSearch();};
-        document.getElementById('modrinthContentSearchBar').onkeyup = function(){modrinthContentSearchDebounced();};
-        document.getElementById('modrinthContentSearchButtonImage').style.opacity = "100%";
+        document.getElementById('modrinthContentSearchButton').disabled = false;
         document.getElementById('modrinthContentSearchBar').disabled = false;
         document.getElementById('modrinthContentSearchBar').value = "";
     }, 500);
@@ -1178,4 +1191,188 @@ async function addDnsRecords(add, later){
     add.hidden = true;
     later.disabled = false;
     later.textContent = "Close";
+}
+
+// Settings page: the main settings of a server.
+let settingsData = null;
+const settingsGroupNames = {general: "General", world: "World", players: "Players"};
+
+function settingsPageInit(data){
+    settingsData = data;
+    let missing = document.getElementById('settingsMissing');
+    if(data.missing){
+        missing.appendChild(makeElement('div', 'alert alert-secondary py-2', data.missing));
+    }
+    let holder = document.getElementById('settingsGroups');
+    for(let [group, title] of Object.entries(settingsGroupNames)){
+        let settings = data.settings.filter(setting => setting.group === group);
+        if(settings.length === 0){
+            continue;
+        }
+        let card = makeElement('div', 'mcsCard');
+        card.appendChild(makeElement('h6', 'mb-3', title));
+        for(let setting of settings){
+            card.appendChild(settingRow(setting));
+        }
+        holder.appendChild(card);
+    }
+}
+function settingRow(setting){
+    let row = makeElement('div', 'row mb-2 align-items-center settingRow');
+    let id = "setting_" + setting.key;
+    let label = makeElement('label', 'col-sm-4 col-form-label', setting.label);
+    label.htmlFor = id;
+    row.appendChild(label);
+    let cell = makeElement('div', 'col-sm-8');
+    let input;
+    if(setting.type === "boolean"){
+        let holder = makeElement('div', 'form-check form-switch mb-0');
+        input = makeElement('input', 'form-check-input');
+        input.type = "checkbox";
+        input.role = "switch";
+        input.checked = setting.value === true;
+        holder.appendChild(input);
+        cell.appendChild(holder);
+    }
+    else if(setting.type === "select"){
+        input = makeElement('select', 'form-select form-select-sm settingInput');
+        for(let [value, text] of setting.options){
+            let option = makeElement('option', '', text);
+            option.value = value;
+            option.selected = value === setting.value;
+            input.appendChild(option);
+        }
+        cell.appendChild(input);
+    }
+    else{
+        input = makeElement('input', 'form-control form-control-sm settingInput');
+        input.type = setting.type === "integer" ? "number" : "text";
+        if(setting.type === "integer"){
+            if(setting.min !== null){ input.min = setting.min; }
+            if(setting.max !== null){ input.max = setting.max; }
+            input.step = 1;
+        }
+        if(setting.maxLength){
+            input.maxLength = setting.maxLength;
+        }
+        input.value = setting.value === null ? "" : setting.value;
+        if(setting.key === "worldName" && settingsData.worlds.length){
+            let list = makeElement('datalist');
+            list.id = "settingWorlds";
+            for(let world of settingsData.worlds){
+                let option = makeElement('option');
+                option.value = world;
+                list.appendChild(option);
+            }
+            cell.appendChild(list);
+            input.setAttribute('list', "settingWorlds");
+        }
+        if(setting.unit){
+            let group = makeElement('div', 'input-group input-group-sm settingInputGroup');
+            group.appendChild(input);
+            group.appendChild(makeElement('span', 'input-group-text', setting.unit));
+            cell.appendChild(group);
+        }
+        else{
+            cell.appendChild(input);
+        }
+    }
+    input.id = id;
+    input.dataset.key = setting.key;
+    input.classList.add('settingField');
+    let markChanged = () => input.classList.toggle('settingChanged', settingValue(input, setting) !== setting.value);
+    input.addEventListener('input', markChanged);
+    input.addEventListener('change', markChanged);
+
+    let help = setting.desc;
+    if(setting.key === "worldName" && settingsData.worlds.length){
+        help += " This server has: " + settingsData.worlds.join(", ") + ".";
+    }
+    if(help){
+        cell.appendChild(makeElement('div', 'form-text', help));
+    }
+    row.appendChild(cell);
+    return row;
+}
+function settingValue(input, setting){
+    if(setting.type === "boolean"){
+        return input.checked;
+    }
+    if(setting.type === "integer"){
+        let text = input.value.trim();
+        return /^-?\d+$/.test(text) ? parseInt(text) : text;
+    }
+    return input.value;
+}
+function saveSettings(){
+    let result = document.getElementById('settingsSaveResult');
+    let button = document.getElementById('settingsSaveButton');
+    let changes = {};
+    for(let setting of settingsData.settings){
+        let input = document.getElementById("setting_" + setting.key);
+        let value = settingValue(input, setting);
+        if(value !== setting.value){
+            changes[setting.key] = value;
+        }
+    }
+    if(Object.keys(changes).length === 0){
+        showProxyMessage(result, "Nothing has changed.", "secondary");
+        result.firstChild.classList.add('d-inline');
+        return;
+    }
+    button.disabled = true;
+    showProxyMessage(result, "Saving...", "secondary");
+    result.firstChild.classList.add('d-inline');
+    fetch('/mcservers/api/?function=settings_save&id=' + serverId, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({changes: changes})
+    })
+        .then(response => response.json())
+        .then(saved => {
+            result.replaceChildren();
+            if(!saved.success){
+                result.appendChild(makeElement('span', 'text-danger', "Not saved: " + saved.error));
+                return;
+            }
+            for(let setting of settingsData.settings){
+                if(setting.key in changes){
+                    setting.value = changes[setting.key];
+                    document.getElementById("setting_" + setting.key).classList.remove('settingChanged');
+                }
+            }
+            if('name' in changes){
+                let name = document.getElementById('sidebarServerName');
+                if(name){
+                    name.textContent = changes.name;
+                }
+            }
+            if('maxMem' in changes){
+                serverInfo['run']['maxMem'] = changes.maxMem;
+            }
+            let text = "Saved.";
+            if(saved.reloaded){
+                text += " The proxy has reloaded its settings.";
+            }
+            if(saved.proxies && saved.proxies.length){
+                text += " Proxy " + saved.proxies.join(", ") + " now sends players to the new port.";
+            }
+            result.appendChild(makeElement('span', 'text-success', text));
+            if(saved.restartNeeded){
+                result.appendChild(makeElement('span', 'text-secondary ms-2', "The server uses the changes after it restarts."));
+                let restart = makeElement('button', 'btn btn-sm btn-warning ms-2', "Restart now");
+                restart.onclick = () => {
+                    restart.disabled = true;
+                    apiAction('/mcservers/api/?function=restart_server&id=' + serverId, error => {
+                        restart.textContent = error ? "Couldn't restart: " + error : "Restarting, players get a 10 second warning";
+                        restart.disabled = !error;
+                    });
+                };
+                result.appendChild(restart);
+            }
+        })
+        .catch(error => {
+            result.replaceChildren(makeElement('span', 'text-danger', "Failed to save: " + error));
+        })
+        .finally(() => button.disabled = false);
 }

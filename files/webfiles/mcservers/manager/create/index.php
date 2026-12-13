@@ -1,17 +1,31 @@
 <?php
 require '../../../../localfiles/global.php';
 
-html::fullhead("mcservers");
+html::fullhead("mcservers", "Create Server");
 
+$step = !isset($_GET['type']) ? 1 : (!isset($_GET['version']) ? 2 : (!isset($_GET['name']) ? 3 : 4));
 echo '
     <style>
-        .form-control, .form-select{
-            max-width:350px;
-        }
-        h5{
-            margin-top:10px;
-        }
+        #createPage{max-width:640px; margin:24px auto; padding:0 12px;}
+        .createCard{background-color:#2b2d30; border:1px solid #3a3d41; border-radius:8px; padding:18px;}
+        .createSteps{display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; font-size:0.9rem;}
+        .createSteps span{padding:3px 10px; border-radius:20px; background-color:#2b2d30; border:1px solid #3a3d41; color:#adb5bd;}
+        .createSteps span.current{border-color:#0d6efd; color:#fff;}
+        .createSteps span.done{color:#75b798;}
+        .createCard .form-label{margin-bottom:4px; margin-top:12px; display:block;}
+        .createCard .form-label:first-child{margin-top:0;}
     </style>
+    <div id="createPage">
+        <h3 class="mb-3">Create a server</h3>
+        <div class="createSteps">
+';
+foreach(["Type", "Version", "Details", "Create"] as $index => $stepName){
+    $class = $index + 1 === $step ? "current" : ($index + 1 < $step ? "done" : "");
+    echo '<span class="' . $class . '">' . ($index + 1) . '. ' . $stepName . '</span>';
+}
+echo '
+        </div>
+        <div class="createCard">
 ';
 
 if(!isset($_GET['type'])){
@@ -19,7 +33,7 @@ if(!isset($_GET['type'])){
 
     if(is_array($types)){
         echo '
-            <h4>Select server type:<br></h4>
+            <label class="form-label" for="select">Server type</label>
             <select id="select" class="form-select">
                 ';
                 foreach($types as $type){
@@ -28,9 +42,9 @@ if(!isset($_GET['type'])){
                 }
                 echo '
             </select>
-            <br>
+            <div class="form-text">Vanilla is plain Minecraft. Paper and Purpur run plugins, Fabric, Forge and NeoForge run mods, and Velocity is a proxy that sends players to your other servers.</div>
 
-            <button class="btn btn-success" onclick="window.location.href=\'?type=\' + encodeURIComponent(document.getElementById(\'select\').value);">Next</button>
+            <button class="btn btn-success mt-3" onclick="window.location.href=\'?type=\' + encodeURIComponent(document.getElementById(\'select\').value);">Next</button>
         ';
     }
     else{
@@ -42,7 +56,7 @@ elseif(!isset($_GET['version'])){
     $channels = runFunctionWithArgs('mcservers::listChannels', [$type]);
     if(is_array($channels) && !empty($channels)){
         echo '
-            <h4>Select update channel:<br></h4>
+            <label class="form-label" for="channels">Update channel</label>
             <select id="channels" class="form-select" onchange="' . esc('updateVersions(' . jsString($type) . ');') . '">
                 ';
                 foreach($channels as $channel){
@@ -51,22 +65,22 @@ elseif(!isset($_GET['version'])){
                 }
                 echo '
             </select>
-            <br>
         ';
     }
 
     echo '
-        <h4>Select major version:<br></h4>
+        <label class="form-label" for="versions">Version</label>
         <select id="versions" class="form-select" onchange="' . esc('updateSpecialVersions(' . jsString($type) . ');') . '">
         </select>
-        <br>
 
-        <h4>Select minor version:<br></h4>
+        <label class="form-label" for="specialversions">Build</label>
         <select id="specialversions" class="form-select">
         </select>
-        <br>
 
-        <button class="btn btn-success" onclick="submit();">Next</button>
+        <div class="mt-3">
+            <a class="btn btn-outline-secondary" href="?">Back</a>
+            <button class="btn btn-success" onclick="submit();">Next</button>
+        </div>
 
         <script>
             updateVersions(' . jsString($type) . ');
@@ -106,28 +120,32 @@ elseif(!isset($_GET['name'])){
             <input style="display:none;" type="text" name="version" value="' . esc($_GET['version']) . '">
             <input style="display:none;" type="text" name="specialversion" value="' . esc($_GET['specialversion'] ?? "") . '">
 
-            <h5>Name:</h5>
+            <label class="form-label">Name</label>
             <input class="form-control" type="text" value="' . esc(ucfirst((string) $_GET['type']) . " Server " . date("Y-m-d")) . '" name="name">
 
-            <h5>Maximum memory (MB):</h5>
-            <input class="form-control" min="128" type="number" value="' . esc($defaultInfo['run']['maxMem']) . '" name="maxMem">
+            <label class="form-label">Memory</label>
+            <div class="input-group" style="max-width:220px;"><input class="form-control" min="128" type="number" value="' . esc($defaultInfo['run']['maxMem']) . '" name="maxMem"><span class="input-group-text">MB</span></div>
+            <div class="form-text">The most memory the server can use. The port, world name and other main settings can be changed on its Settings page once it is made.</div>
 
-            <h5>Minimum memory (MB):</h5>
-            <input class="form-control" min="0" type="number" value="' . esc($defaultInfo['run']['minMem']) . '" name="minMem">
+            <details class="mt-3">
+            <summary class="text-secondary">More options</summary>
 
-            <h5>Hide GUI:</h5>
+            <label class="form-label">Minimum memory</label>
+            <div class="input-group" style="max-width:220px;"><input class="form-control" min="0" type="number" value="' . esc($defaultInfo['run']['minMem']) . '" name="minMem"><span class="input-group-text">MB</span></div>
+
+            <label class="form-label">Hide GUI</label>
             <select name="hideGui" class="form-select">
                 <option ' . ($defaultInfo['run']['hideGui'] ? "selected" : "") . ' value="true">True</option>
                 <option ' . ($defaultInfo['run']['hideGui'] ? "" : "selected") . ' value="false">False</option>
             </select>
 
-            <h5>Stop command:</h5>
+            <label class="form-label">Stop command</label>
             <input class="form-control" type="text" value="' . esc($defaultInfo['run']['stopCommand']) . '" name="stopCommand">
         ';
 
         foreach(["mods", "plugins", "datapacks", "resourcepacks"] as $thing){
             echo '
-                <h5>Allow ' . ucfirst($thing) . ':</h5>
+                <label class="form-label">Allow ' . $thing . '</label>
                 <select name="' . $thing . '" class="form-select">
                     <option ' . ($defaultInfo['abilities'][$thing] ? "selected" : "") . ' value="true">True</option>
                     <option ' . ($defaultInfo['abilities'][$thing] ? "" : "selected") . ' value="false">False</option>
@@ -136,14 +154,17 @@ elseif(!isset($_GET['name'])){
         }
 
         echo '
-            <h5>Use RCON:</h5>
+            <label class="form-label">Use RCON</label>
             <select name="hasRcon" class="form-select">
                 <option ' . ($defaultInfo['spec']['hasRcon'] ? "selected" : "") . ' value="true">True</option>
                 <option ' . ($defaultInfo['spec']['hasRcon'] ? "" : "selected") . ' value="false">False</option>
             </select>
+            </details>
 
-            <br>
-            <button class="btn btn-success" type="submit">Next</button>
+            <div class="mt-3">
+                <a class="btn btn-outline-secondary" href="?type=' . esc(rawurlencode((string) $_GET['type'])) . '">Back</a>
+                <button class="btn btn-success" type="submit">Create server</button>
+            </div>
             </form>
         ';
     }
@@ -153,10 +174,10 @@ elseif(!isset($_GET['name'])){
 }
 else{
     echo '
-        <p>Creating server...</p>
+        <p>Creating the server, this can take a minute while it downloads...</p>
 
-        <div id="loading" style="width:100px; height:100px;">
-            <p>Error sending request.</p>
+        <div id="loading">
+            <div class="spinner-border spinner-border-sm text-secondary"></div>
         </div>
 
         <script>
@@ -164,5 +185,10 @@ else{
         </script>
     ';
 }
+
+echo '
+        </div>
+    </div>
+';
 
 html::fullend();

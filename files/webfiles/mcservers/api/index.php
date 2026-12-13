@@ -161,19 +161,20 @@ elseif($f === "delete_server"){
     else{
         html::head();
         html::top("mcservers","Delete server");
+        $serverInfo = website_mcservers::serverInfo($id);
+        $name = is_array($serverInfo) && isset($serverInfo['name']) ? (string) $serverInfo['name'] : "Server " . $id;
         echo '
-            <h2>Are you sure you want to delete server ' . $id . '?</h2>
-            <br>
-            <a href="/mcservers/api/?function=delete_server&id=' . $id . '&confirm=1">
-                <button onclick="document.getElementById(\'loaddiv\').innerHTML = \'<h3>Deleting Server...</h3>\';" class="btn btn-danger" style="background-color:red;border-color:red">
-                    YES!
-                </button>
-            </a>
-            <br>
-            <div id="loaddiv"></div>
-            <br>
-            <br>
-            <a href="/mcservers/list/"><button class="btn btn-success">NO!</button></a>
+            <div style="max-width:560px; margin:40px auto; padding:0 12px;">
+                <div class="card text-bg-dark border-danger">
+                    <div class="card-body">
+                        <h4 class="card-title">Delete ' . esc($name) . '?</h4>
+                        <p class="text-secondary">Server ' . $id . ' and its worlds will be deleted, this can\'t be undone. Its backups are kept.</p>
+                        <div id="loaddiv" class="mb-2"></div>
+                        <a class="btn btn-danger" href="/mcservers/api/?function=delete_server&id=' . $id . '&confirm=1" onclick="document.getElementById(\'loaddiv\').textContent = \'Deleting the server...\';">Delete server ' . $id . '</a>
+                        <a class="btn btn-outline-light ms-1" href="/mcservers/manager/?setPage=actions&id=' . $id . '">Cancel</a>
+                    </div>
+                </div>
+            </div>
         ';
 
         html::end();
@@ -264,21 +265,19 @@ elseif($f === "manager_page_home"){
         <div id="homepage">
             <div id="homepage_mainServerStats">
                 <div id="homepage_mainServerUsageBars">
-                    <div class="usageBar">
-                        <div class="usageBarPercent" id="servercpuusage"></div>
-                        <div class="usageBarText">
-                            <a id="servercputext">CPU</a>
-                        </div>
+                    <div class="usageRow">
+                        <span class="usageLabel">CPU</span>
+                        <div class="progress usageProgress"><div class="progress-bar bg-success" id="servercpuusage" style="width:0%"></div></div>
+                        <span class="usageValue" id="servercputext">0%</span>
                     </div>
-                    <div class="usageBar">
-                        <div class="usageBarPercent" id="servermemoryusage"></div>
-                        <div class="usageBarText">
-                            <a id="servermemorytext">Memory</a>
-                        </div>
+                    <div class="usageRow">
+                        <span class="usageLabel">Memory</span>
+                        <div class="progress usageProgress"><div class="progress-bar bg-success" id="servermemoryusage" style="width:0%"></div></div>
+                        <span class="usageValue" id="servermemorytext">0 MB</span>
                     </div>
                 </div>
                 <div id="homepage_mainStateButtonDiv">
-                    <button onclick="changeState(); this.blur()" style="background-color:orange; font-size:1.3em;" id="statebutton">Loading...</button>
+                    <button onclick="changeState(); this.blur()" class="btn btn-secondary" disabled id="statebutton">Loading...</button>
                 </div>
             </div>
 
@@ -599,6 +598,50 @@ elseif($f === "proxy_dns_add"){
     $result = customAction("cloudflare_api", "addHostnameAlias", [$hostname, PROXY_DNS_TARGET_PREFIX . $zone, $port, 25565, "minecraft"]);
     echo json_encode(is_array($result) ? $result : ['success' => false, 'error' => "Failed to contact the server manager"]);
 }
+elseif($f === "list_status"){
+    // The servers list asks for this every few seconds.
+    $states = customAction("mcservers", "getManagerStates", [false]);
+    $memory = customAction("mcservers", "memoryOverview", []);
+    $out = ['states' => [], 'memory' => is_array($memory) ? $memory : null];
+    foreach(is_array($states) ? $states : [] as $serverId => $info){
+        $out['states'][(string) $serverId] = (string) ($info['state'] ?? "");
+    }
+    echo json_encode($out);
+}
+elseif($f === "manager_page_settings"){
+    $settings = customAction("mcservers", "commonSettings", [$id]);
+    $serverInfo = website_mcservers::serverInfo($id);
+    if(!is_array($settings)){
+        echo '<div class="mcsPage"><h4>Settings</h4><div class="alert alert-danger">The settings couldn\'t be read. This page needs mcservers 1.30.0 or newer.</div></div>';
+        exit;
+    }
+    $settings['hasProperties'] = is_array($serverInfo) && ($serverInfo['spec']['hasPropertiesFile'] ?? false) === true;
+    echo '
+        <div class="mcsPage" id="settingsPage">
+            <div class="d-flex align-items-center gap-2 mb-1">
+                <h4 class="mb-0">Settings</h4>
+                ' . ($settings['hasProperties'] ? '<button class="btn btn-sm btn-outline-secondary ms-auto" onclick="setContentPage(\'runtime_serverproperties\');">All server.properties settings</button>' : '') . '
+            </div>
+            <p class="text-secondary">The main settings of this server. A running server uses most of them after it restarts, you\'ll be offered a restart when you save.</p>
+            <div id="settingsMissing"></div>
+            <div id="settingsGroups"></div>
+            <div class="settingsSaveBar">
+                <button class="btn btn-success" id="settingsSaveButton" onclick="saveSettings();">Save</button>
+                <span id="settingsSaveResult" class="ms-2"></span>
+            </div>
+        </div>
+        <script>settingsPageInit(' . jsString($settings) . ');</script>
+    ';
+}
+elseif($f === "settings_save"){
+    $data = json_decode((string) file_get_contents('php://input'), true);
+    if(!is_array($data) || !is_array($data['changes'] ?? null)){
+        echo json_encode(['success' => false, 'error' => "No settings were sent"]);
+        exit;
+    }
+    $result = website_mcservers::manage($id, "setSettings", $data['changes']);
+    echo json_encode(is_array($result) ? $result : ['success' => false, 'error' => "Failed to contact the server manager"]);
+}
 elseif($f === "restart_server"){
     // Restarts the server, players get a 10 second warning.
     $result = website_mcservers::manage($id, "queueRestart", ['warnSeconds' => 10]);
@@ -606,81 +649,100 @@ elseif($f === "restart_server"){
 }
 elseif($f === "manager_page_runtime"){
     $serverInfo = website_mcservers::serverInfo($id);
-    if($serverInfo['spec']['hasPropertiesFile'] === true){
-        echo '<button class="btn btn-primary" onclick="setContentPage(\'runtime_serverproperties\');">server.properties</button>';
-    }
-
     $runCommand = customAction("mcservers", "whatIsTheStartCommand", [$id]);
-    if(is_string($runCommand)){
-        echo '<div style="margin-top:20px;">Run command: ' . esc($runCommand) . '</div>';
+    echo '
+        <div class="mcsPage">
+            <h4>Run</h4>
+            <p class="text-secondary">How the server is started. The memory, port and other main settings are on the <a href="#" class="link-light" onclick="setContentPage(\'settings\'); return false;">Settings</a> page.</p>
+            <div class="mcsCard">
+                <div class="d-flex align-items-center mb-2">
+                    <h6 class="mb-0">Start command</h6>
+                    <button class="btn btn-sm btn-outline-light ms-auto" onclick="copyText(document.getElementById(\'runCommand\').textContent, this);"><i class="bi bi-clipboard"></i> Copy</button>
+                </div>
+                <pre class="mcsCode mb-0" id="runCommand">' . (is_string($runCommand) ? esc($runCommand) : "The start command couldn't be read.") . '</pre>
+            </div>
+    ';
+    if(is_array($serverInfo) && ($serverInfo['spec']['hasPropertiesFile'] ?? false) === true){
+        echo '
+            <div class="mcsCard d-flex align-items-center gap-3">
+                <div>
+                    <h6 class="mb-1">server.properties</h6>
+                    <div class="text-secondary small">Every one of Minecraft\'s settings for this server.</div>
+                </div>
+                <button class="btn btn-primary ms-auto" onclick="setContentPage(\'runtime_serverproperties\');">Edit server.properties</button>
+            </div>
+        ';
     }
+    echo '</div>';
 }
 elseif($f === "manager_page_runtime_serverproperties"){
     $propertiesSpec = customAction("mcservers", "serverPropertiesFileInfo");
     $serverProperties = customAction("mcservers", "parseServerPropertiesFile", [$id]);
     if(!is_array($serverProperties)){
-        echo "Failed to read server.properties";
+        echo '<div class="mcsPage"><h4>server.properties</h4><div class="alert alert-secondary">server.properties couldn\'t be read. Minecraft makes it the first time the server starts.</div></div>';
         exit;
     }
     if(!is_array($propertiesSpec)){
         $propertiesSpec = [];
     }
-    echo '<form action="/mcservers/api/?function=manager_runtime_serverproperties_submit&id=' . $id . '" method="post">';
+    echo '
+        <div class="mcsPage">
+            <div class="d-flex align-items-center gap-2 mb-1">
+                <h4 class="mb-0">server.properties</h4>
+                <button class="btn btn-sm btn-outline-secondary ms-auto" onclick="setContentPage(\'settings\');"><i class="bi bi-sliders"></i> Main settings</button>
+            </div>
+            <p class="text-secondary">All of Minecraft\'s settings for this server. A running server uses changes after it restarts.</p>
+            ' . (isset($_GET['applied']) ? '<div class="alert alert-success py-2">Saved.</div>' : '') . '
+            <input type="search" class="form-control form-control-sm mb-2" id="propertiesFilter" placeholder="Filter settings" style="max-width:300px;" oninput="filterProperties(this.value);">
+            <form action="/mcservers/api/?function=manager_runtime_serverproperties_submit&id=' . $id . '" method="post">
+            <table class="table table-dark table-sm align-middle propertiesTable">
+                <thead><tr><th>Setting</th><th>Value</th><th class="text-secondary fw-normal">Default</th></tr></thead>
+                <tbody>
+    ';
     foreach($serverProperties as $propertyName => $propertyValue){
         $propertyName = (string) $propertyName;
         $propertyValue = (string) $propertyValue;
-        echo '
-            <style>.form-control, .form-select{max-width:300px; margin-left:1rem; margin-right:1rem;}</style>
-            <div style="width:100%; height:50px; overflow:hidden; margin-bottom:5px; border-color:grey; border-radius:5px; border-width:1px; border-style:solid; padding:5px; display:flex; align-items:center;">
-                <div style="width:270px;">
-                    <a style="float:right">' . esc($propertyName) . ':</a>
-                </div>
-                ';
-                if(isset($propertiesSpec[$propertyName])){
-                    $values = $propertiesSpec[$propertyName]["values"];
-                    if(count($values) === 1){
-                        if($values[0] === "integer"){
-                            echo '<input class="form-control" type="number" ';
-                            if(isset($propertiesSpec[$propertyName]["int_min"])){
-                                echo 'min="' . esc($propertiesSpec[$propertyName]["int_min"]) . '" ';
-                            }
-                            if(isset($propertiesSpec[$propertyName]["int_max"])){
-                                echo 'max="' . esc($propertiesSpec[$propertyName]["int_max"]) . '" ';
-                            }
-                            echo 'name="' . esc($propertyName) . '" value="' . esc($propertyValue) . '">';
-                        }
-                        else{
-                            echo '<input class="form-control" type="text" name="' . esc($propertyName) . '" value="' . esc($propertyValue) . '">';
-                        }
-                    }
-                    else{
-                        echo '<select name="' . esc($propertyName) . '" class="form-select">';
-                            // A value the list doesn't have is kept as an option, so saving the form doesn't change it.
-                            if(!in_array($propertyValue, $values, true)){
-                                echo '<option value="' . esc($propertyValue) . '" selected>' . esc($propertyValue) . '</option>';
-                            }
-                            foreach($values as $value){
-                                echo '<option value="' . esc($value) . '" '; if($value === $propertyValue){echo 'selected ';} echo '>' . esc($value) . '</option>';
-                            }
-                        echo '</select>';
-                    }
-                    echo '
-                        <div style="width:210px;">
-                            <a>Default: ' . esc($propertiesSpec[$propertyName]["default"]) . '</a>
-                        </div>
-                        <img style="height:30px; margin-left:5px; cursor:pointer; width:auto; filter:invert(100%);" src="' . $filesUrl . '/img/info-icon.svg" title="' . esc($propertiesSpec[$propertyName]["description"]) . '">
-                    ';
-                }
-                else{
-                    echo '<input class="form-control" type="text" name="' . esc($propertyName) . '" value="' . esc($propertyValue) . '">';
-                }
-                echo '
-            </div>
-        ';
+        $spec = $propertiesSpec[$propertyName] ?? null;
+        echo '<tr class="propertyRow" data-name="' . esc($propertyName) . '"><td class="propertyName"><code>' . esc($propertyName) . '</code>';
+        if(is_array($spec) && isset($spec['description'])){
+            echo '<div class="small text-secondary">' . esc($spec['description']) . '</div>';
+        }
+        echo '</td><td class="propertyValue">';
+        $values = is_array($spec) ? $spec['values'] : ["string"];
+        if(count($values) === 1 && $values[0] === "integer"){
+            echo '<input class="form-control form-control-sm" type="number" ';
+            if(isset($spec["int_min"])){
+                echo 'min="' . esc($spec["int_min"]) . '" ';
+            }
+            if(isset($spec["int_max"])){
+                echo 'max="' . esc($spec["int_max"]) . '" ';
+            }
+            echo 'name="' . esc($propertyName) . '" value="' . esc($propertyValue) . '">';
+        }
+        elseif(count($values) === 1){
+            echo '<input class="form-control form-control-sm" type="text" name="' . esc($propertyName) . '" value="' . esc($propertyValue) . '">';
+        }
+        else{
+            echo '<select name="' . esc($propertyName) . '" class="form-select form-select-sm">';
+            // A value the list doesn't have is kept as an option, so saving the form doesn't change it.
+            if(!in_array($propertyValue, $values, true)){
+                echo '<option value="' . esc($propertyValue) . '" selected>' . esc($propertyValue) . '</option>';
+            }
+            foreach($values as $value){
+                echo '<option value="' . esc($value) . '"' . ($value === $propertyValue ? ' selected' : '') . '>' . esc($value) . '</option>';
+            }
+            echo '</select>';
+        }
+        echo '</td><td class="text-secondary small">' . (is_array($spec) ? esc((string) $spec["default"]) : "") . '</td></tr>';
     }
     echo '
-        <button class="btn btn-success" type="submit" name="submit" onclick="this.innerHTML=\'Loading...\'">Apply</button>
-        </form>
+                </tbody>
+            </table>
+            <div class="propertiesSave">
+                <button class="btn btn-success" type="submit" name="submit" onclick="this.textContent=\'Saving...\'">Save</button>
+            </div>
+            </form>
+        </div>
     ';
 }
 elseif($f === "manager_runtime_serverproperties_submit"){
@@ -703,39 +765,23 @@ elseif($f === "manager_runtime_serverproperties_submit"){
 
     // Only changes the properties from the form, anything else already in server.properties is kept.
     if(runFunctionWithArgs("mcservers::editServerPropertiesFile", [$id, $changedProperties])){
-        html::loadurl('/mcservers/manager/?setPage=runtime_serverproperties&settingsApplied=true&id=' . $id);
+        html::loadurl('/mcservers/manager/?setPage=runtime_serverproperties&applied=1&id=' . $id);
     }
     else{
         echo "Failed.";
     }
 }
 elseif($f === "manager_page_mods"){
-    echo '
-        <button class="btn btn-primary" onclick="setModrinthContentType(\'mod\'); setContentPage(\'mods_addnew\');">Add Mod</button>
-        <br>
-    ';
-    echo listContent(customAction("mcservers", "listContents", [$id, "mod"]));
+    echo contentPage("mod", "Mods", "Mod", customAction("mcservers", "listContents", [$id, "mod"]));
 }
 elseif($f === "manager_page_datapacks"){
-    echo '
-        <button class="btn btn-primary" onclick="setModrinthContentType(\'datapack\'); setContentPage(\'datapacks_addnew\');">Add Datapack</button>
-        <br>
-    ';
-    echo listContent(customAction("mcservers", "listContents", [$id, "datapack"]));
+    echo contentPage("datapack", "Datapacks", "Datapack", customAction("mcservers", "listContents", [$id, "datapack"]));
 }
 elseif($f === "manager_page_plugins"){
-    echo '
-        <button class="btn btn-primary" onclick="setModrinthContentType(\'plugin\'); setContentPage(\'plugins_addnew\');">Add Plugin</button>
-        <br>
-    ';
-    echo listContent(customAction("mcservers", "listContents", [$id, "plugin"]));
+    echo contentPage("plugin", "Plugins", "Plugin", customAction("mcservers", "listContents", [$id, "plugin"]));
 }
 elseif($f === "manager_page_resourcepacks"){
-    echo '
-        <button class="btn btn-primary" onclick="setModrinthContentType(\'resourcepack\'); setContentPage(\'resourcepacks_addnew\');">Add Resourcepack</button>
-        <br>
-    ';
-    echo listContent(customAction("mcservers", "listContents", [$id, "resourcepack"]));
+    echo contentPage("resourcepack", "Resourcepacks", "Resourcepack", customAction("mcservers", "listContents", [$id, "resourcepack"]));
 }
 elseif($f === "manager_page_mods_addnew"){
     echo modrinthInitialHtml();
@@ -757,17 +803,23 @@ elseif($f === "manager_page_update"){
     }
 
     if(is_string($serverInfo['setup']['installerFunction'] ?? null)){
-        echo "Unable to update servers that have an installer.";
+        echo '<div class="mcsPage"><h4>Update</h4><div class="alert alert-secondary">Servers made with an installer (such as Forge) can\'t be updated here yet.</div></div>';
         exit;
     }
 
-    echo '<style>.form-select{max-width:400px;}</style>';
+    $current = ucfirst((string) $serverInfo['version']['type']) . " " . $serverInfo['version']['version'] . (isset($serverInfo['version']['specialVersion']) && $serverInfo['version']['specialVersion'] !== "" && $serverInfo['version']['specialVersion'] !== null ? " (" . $serverInfo['version']['specialVersion'] . ")" : "");
+    echo '
+        <div class="mcsPage">
+            <h4>Update</h4>
+            <p class="text-secondary">This server is ' . esc($current) . '. Back it up before updating to a newer Minecraft version, worlds can\'t be moved back to an older one.</p>
+            <div class="mcsCard mcsForm">
+    ';
 
     $channels = customAction("mcservers", "listChannels", [$serverInfo['version']['type']]);
     if(is_array($channels) && !empty($channels)){
         echo '
-            <h5>Select update channel:<br></h5>
-            <select id="channels" class="form-select" onchange="' . esc('updateVersions(' . jsString($serverInfo['version']['type']) . ',' . jsString($serverInfo['version']['version']) . ', true);') . '">
+            <label class="form-label" for="channels">Update channel</label>
+            <select id="channels" class="form-select mb-3" onchange="' . esc('updateVersions(' . jsString($serverInfo['version']['type']) . ',' . jsString($serverInfo['version']['version']) . ', true);') . '">
                 ';
                 foreach($channels as $channel){
                     $name = ucfirst($channel);
@@ -775,29 +827,43 @@ elseif($f === "manager_page_update"){
                 }
                 echo '
             </select>
-            <br>
         ';
     }
 
     echo '
-        <h5>Select major version:<br></h5>
-        <select id="versions" class="form-select" onchange="' . esc('updateSpecialVersions(' . jsString($serverInfo['version']['type']) . ');') . '">
-        </select>
-        <br>
+                <label class="form-label" for="versions">Version</label>
+                <select id="versions" class="form-select mb-3" onchange="' . esc('updateSpecialVersions(' . jsString($serverInfo['version']['type']) . ');') . '">
+                </select>
 
-        <h5>Select minor version:<br></h5>
-        <select id="specialversions" class="form-select">
-        </select>
-        <br>
-        <script>updateVersions(' . jsString($serverInfo['version']['type']) . ',' . jsString($serverInfo['version']['version']) . ', true);</script>
+                <label class="form-label" for="specialversions">Build</label>
+                <select id="specialversions" class="form-select mb-3">
+                </select>
+                <script>updateVersions(' . jsString($serverInfo['version']['type']) . ',' . jsString($serverInfo['version']['version']) . ', true);</script>
 
-        <button class="btn btn-success" onclick="ajax(\'/mcservers/api/?function=updateServer&id=' . $id . '&version=\' + encodeURIComponent(document.getElementById(\'versions\').value) + \'&specialversion=\' + encodeURIComponent(document.getElementById(\'specialversions\').value),\'content\');">Update</button>
+                <button class="btn btn-success" onclick="this.disabled = true; this.textContent = \'Updating...\'; ajax(\'/mcservers/api/?function=updateServer&id=' . $id . '&version=\' + encodeURIComponent(document.getElementById(\'versions\').value) + \'&specialversion=\' + encodeURIComponent(document.getElementById(\'specialversions\').value),\'content\');">Update</button>
+            </div>
+        </div>
     ';
 }
 elseif($f === "manager_page_actions"){
     echo '
-        <button onclick="window.location.href=\'/mcservers/api/?function=delete_server&id=' . $id . '\';" class="btn btn-danger">Delete Server</button>
-        <button onclick="setContentPage(\'update\');" class="btn btn-primary">Update Server</button>
+        <div class="mcsPage">
+            <h4>Actions</h4>
+            <div class="mcsCard d-flex align-items-center gap-3">
+                <div>
+                    <h6 class="mb-1">Update</h6>
+                    <div class="text-secondary small">Change the server to another version or build.</div>
+                </div>
+                <button onclick="setContentPage(\'update\');" class="btn btn-primary ms-auto">Update server</button>
+            </div>
+            <div class="mcsCard mcsDanger d-flex align-items-center gap-3">
+                <div>
+                    <h6 class="mb-1">Delete</h6>
+                    <div class="text-secondary small">Deletes the server and its worlds. Its backups are kept.</div>
+                </div>
+                <button onclick="window.location.href=\'/mcservers/api/?function=delete_server&id=' . $id . '\';" class="btn btn-outline-danger ms-auto">Delete server</button>
+            </div>
+        </div>
     ';
 }
 elseif($f === "modrinthContentSearch"){
@@ -815,70 +881,32 @@ elseif($f === "modrinthContentSearch"){
     }
     $results = runFunctionWithArgs("modrinth_api::search", [(string) ($_GET['query'] ?? ""), $loader, $serverInfo['version']['version'], $type, !($type === "resourcepack" || $type === "datapack")]);
     if(!is_array($results) || !isset($results['results']) || !is_array($results['results'])){
-        echo 'Failed to search Modrinth';
+        echo '<div class="text-danger">Failed to search Modrinth.</div>';
         exit;
     }
     
     $resultsTotal = count($results['results']);
     $currentResult = 1;
     if($resultsTotal === 0){
-        echo 'No Compatible Results';
+        echo '<div class="text-secondary">Nothing that works with this server was found.</div>';
     }
     else{
         foreach($results['results'] as $result){
             echo '
-                <div style="width:100%; height:100px; display:flex; border-color:lightgrey; border-radius:5px; border-width:1px; border-style:solid; padding:5px;">
-                    <img style="height:100%; border-radius:5px; aspect-ratio:1" src="' . esc($result['icon_url'] ?? '') . '">
-                    <div>
-                        <div style="margin-left:6px; width:400px; height:60px; overflow:hidden;">
-                            <p style="position:relative; top:-5px; font-size:1.1rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' . esc($result['title']) . '</p>
-                            <p style="position:relative; top:-18px; left:1px; color:grey; font-size:0.7rem; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; text-overflow:ellipsis;">' . esc($result['description']) . '</p>
-                        </div>
-                        <div style="display:flex; margin-left:6px; width:450px; margin-top:10px; height:calc(100% - 70px);">
-                            <div style="height:100%; display:flex;">
-                                <img style="height:100%; aspect-ratio:1;" src="' . $filesUrl . '/img/download.png">
-                                <p style="position:relative; top:-3px; left:3px;">' . number_format($result['downloads']) . '</p>
-                            </div>
-                            <div style="margin-left:30px; height:100%; display:flex;">
-                                <img style="height:100%; aspect-ratio:1;" src="' . $filesUrl . '/img/user.png">
-                                <p style="position:relative; top:-3px; left:4px;">' . esc($result['author']) . '</p>
-                            </div>
-                            <div style="margin-left:30px; height:100%; display:flex;">
-                                <img style="height:100%; aspect-ratio:1;" src="' . $filesUrl . '/img/back-clock.png">
-                                <p style="position:relative; top:-3px; left:4px;">';
-                                    $givenDatetime = new DateTime($result['date_modified']);
-                                    // Get the current datetime as a DateTime object
-                                    $currentDatetime = new DateTime();
-                                    // Calculate the difference between the two DateTime objects
-                                    $interval = $currentDatetime->diff($givenDatetime);
-                                    // Check and format the difference
-                                    if ($interval->y > 0) {
-                                        // If difference is in years
-                                        echo $interval->y . ' year' . ($interval->y > 1 ? 's' : '');
-                                    } elseif ($interval->m > 0) {
-                                        // If difference is in months
-                                        echo $interval->m . ' month' . ($interval->m > 1 ? 's' : '');
-                                    } elseif ($interval->d >= 7) {
-                                        // If difference is in weeks
-                                        $weeks = floor($interval->d / 7);
-                                        echo $weeks . ' week' . ($weeks > 1 ? 's' : '');
-                                    } else {
-                                        // If difference is in days
-                                        echo $interval->d . ' day' . ($interval->d > 1 ? 's' : '');
-                                    }
-                                echo '</p>
-                            </div>
+                <div class="modrinthResult">
+                    <img class="modrinthIcon" src="' . esc($result['icon_url'] ?? '') . '" alt="">
+                    <div class="modrinthText">
+                        <div class="modrinthTitle text-truncate">' . esc($result['title']) . '</div>
+                        <div class="modrinthDescription">' . esc($result['description']) . '</div>
+                        <div class="modrinthStats">
+                            <span><i class="bi bi-download"></i> ' . number_format($result['downloads']) . '</span>
+                            <span><i class="bi bi-person"></i> ' . esc($result['author']) . '</span>
+                            <span><i class="bi bi-clock-history"></i> ' . esc(timeAgo((string) $result['date_modified'])) . '</span>
                         </div>
                     </div>
-                    <div onclick="' . esc('modrinthContentLoadResultVersions(' . jsString($result['project_id']) . ',' . jsString(html::encodeInString($result['title'])) . ');') . '" style="height:100%; flex:1; cursor:pointer; border-color:lightgrey; border-radius:5px; border-width:1px; border-style:solid; padding:5px; text-align:center;">
-                        <img style="height:calc(100% - 40px);" src="' . $filesUrl . '/img/plus.png">
-                        <p style="font-size:18px; margin-top:5px;">Add Content</p>
-                    </div>
+                    <button class="btn btn-outline-light btn-sm modrinthAdd" onclick="' . esc('modrinthContentLoadResultVersions(' . jsString($result['project_id']) . ',' . jsString(html::encodeInString($result['title'])) . ');') . '">Choose version</button>
                 </div>
             ';
-            if($currentResult < $resultsTotal){
-                echo '<div style="height:5px;"></div>';
-            }
             $currentResult++;
         }
     }
@@ -902,77 +930,43 @@ elseif($f === "modrinthContentLoadResultVersions"){
         $resultsTotal = count($results);
         $currentResult = 1;
         if($resultsTotal === 0){
-            echo 'No Compatible Results';
+            echo '<div class="text-secondary">No versions of this work with this server.</div>';
         }
         else{
+            echo '<div class="mb-2"><button class="btn btn-sm btn-outline-secondary" onclick="modrinthBackToSearch();"><i class="bi bi-arrow-left"></i> Back to the search</button></div>';
             foreach($results as $result){
                 echo '
-                    <div style="width:100%; height:100px; display:flex; border-color:lightgrey; border-radius:5px; border-width:1px; border-style:solid; padding:5px;">
-                        <div>
-                            <div style="margin-left:6px; width:400px; height:60px; overflow:hidden;">
-                                <p style="position:relative; top:-5px; font-size:1.1rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' . esc($result['name']) . '</p>
-                                <p style="position:relative; top:-18px; left:1px; color:grey; font-size:0.7rem">' . esc($result['version_number']) . '</p>
-                            </div>
-                            <div style="display:flex; margin-left:6px; width:500px; margin-top:10px; height:calc(100% - 70px);">
-                                <div style="height:100%; display:flex;">
-                                    <img style="height:100%; aspect-ratio:1;" src="' . $filesUrl . '/img/download.png">
-                                    <p style="position:relative; top:-3px; left:3px;">' . number_format($result['downloads']) . '</p>
-                                </div>
-                                <div style="margin-left:40px; height:100%; display:flex;">
-                                    <img style="height:100%; aspect-ratio:1;" src="' . $filesUrl . '/img/file-version.png">
-                                    <p style="position:relative; top:-3px; left:3px;">' . esc($result['version_type']) . '</p>
-                                </div>
-                                <div style="margin-left:40px; height:100%; display:flex;">
-                                    <img style="height:100%; aspect-ratio:1;" src="' . $filesUrl . '/img/back-clock.png">
-                                    <p style="position:relative; top:-3px; left:4px;">';
-                                        $givenDatetime = new DateTime($result['date_published']);
-                                        // Get the current datetime as a DateTime object
-                                        $currentDatetime = new DateTime();
-                                        // Calculate the difference between the two DateTime objects
-                                        $interval = $currentDatetime->diff($givenDatetime);
-                                        // Check and format the difference
-                                        if ($interval->y > 0) {
-                                            // If difference is in years
-                                            echo $interval->y . ' year' . ($interval->y > 1 ? 's' : '');
-                                        } elseif ($interval->m > 0) {
-                                            // If difference is in months
-                                            echo $interval->m . ' month' . ($interval->m > 1 ? 's' : '');
-                                        } elseif ($interval->d >= 7) {
-                                            // If difference is in weeks
-                                            $weeks = floor($interval->d / 7);
-                                            echo $weeks . ' week' . ($weeks > 1 ? 's' : '');
-                                        } else {
-                                            // If difference is in days
-                                            echo $interval->d . ' day' . ($interval->d > 1 ? 's' : '');
-                                        }
-                                    echo '</p>
-                                </div>
+                    <div class="modrinthResult">
+                        <div class="modrinthText">
+                            <div class="modrinthTitle text-truncate">' . esc($result['name']) . '</div>
+                            <div class="modrinthDescription">' . esc($result['version_number']) . '</div>
+                            <div class="modrinthStats">
+                                <span><i class="bi bi-download"></i> ' . number_format($result['downloads']) . '</span>
+                                <span><i class="bi bi-tag"></i> ' . esc($result['version_type']) . '</span>
+                                <span><i class="bi bi-clock-history"></i> ' . esc(timeAgo((string) $result['date_published'])) . '</span>
                             </div>
                         </div>
-                        <div onclick="' . esc('modrinthContentApply(' . jsString($_GET['projectId']) . ',' . jsString($result['id']) . ');') . '" style="height:100%; flex:1; cursor:pointer; border-color:lightgrey; border-radius:5px; border-width:1px; border-style:solid; padding:5px; text-align:center;">
-                            <img style="height:calc(100% - 40px);" src="' . $filesUrl . '/img/plus.png">
-                            <p style="font-size:18px; margin-top:5px;">Add Version</p>
-                        </div>
+                        <button class="btn btn-success btn-sm modrinthAdd" onclick="' . esc('this.disabled = true; this.textContent = "Adding..."; modrinthContentApply(' . jsString($_GET['projectId']) . ',' . jsString($result['id']) . ');') . '">Add this version</button>
                     </div>
                 ';
-                if($currentResult < $resultsTotal){
-                    echo '<div style="height:5px;"></div>';
-                }
                 $currentResult++;
             }
         }
     }
     else{
-        echo 'No Compatible Results';
+        echo '<div class="mb-2"><button class="btn btn-sm btn-outline-secondary" onclick="modrinthBackToSearch();"><i class="bi bi-arrow-left"></i> Back to the search</button></div>';
+        echo '<div class="text-secondary">No versions of this work with this server.</div>';
     }
 }
 elseif($f === "modrinthContentApply"){
     $result = customAction("mcservers", "addModrinthContentToServer", [$id, $_GET['projectId'], $_GET['projectVersion'], $_GET['type']]);
+    $label = ['mod' => "mods", 'plugin' => "plugins", 'datapack' => "datapacks", 'resourcepack' => "resourcepacks"][(string) ($_GET['type'] ?? "")] ?? null;
     if(is_string($result)){
-        echo '<pre style="color:black">' . esc($result) . '</pre>';
+        echo '<div class="alert alert-success">Added. ' . ($label !== null ? '<a href="#" class="alert-link" onclick="setContentPage(\'' . $label . '\'); return false;">See the ' . $label . '</a>.' : '') . '</div>';
+        echo '<pre class="mcsCode small">' . esc($result) . '</pre>';
     }
     else{
-        echo "Failed.";
+        echo '<div class="alert alert-danger">It couldn\'t be added.</div>';
     }
 }
 else{
@@ -989,17 +983,66 @@ function listContent($contents):string{
     return $return;
 }
 function modrinthInitialHtml():string{
+    $type = (string) ($_GET['type'] ?? "");
     return '
-        <div style="width:700px; height:600px; background-color:white; border-radius:5px; padding:5px;">
-            <div style="display:flex; height:40px;">
-                <input id="modrinthContentSearchBar" data-bs-theme="light" onkeyup="modrinthContentSearchDebounced();" style="width:625px; height:100%" class="form-control mr-sm-2" type="text" placeholder="Search Modrinth">
-                <div id="modrinthContentSearchButton" onclick="modrinthContentSearch();" style="position:relative; width:60px; height:100%; margin-left:5px; border-color:lightgrey; border-radius:5px; border-width:1px; border-style:solid; cursor:pointer;">
-                    <img id="modrinthContentSearchButtonImage" style="position:relative; top:50%; left:50%; transform:translate(-50%, -50%); height:30px; filter:invert(100%);" src="' . $GLOBALS['filesUrl'] . '/img/search.png">
-                </div>
+        <div class="mcsPage">
+            <div class="d-flex align-items-center gap-2 mb-1">
+                <h4 class="mb-0">Add from Modrinth</h4>
             </div>
-            <div id="modrinthContentSearchResults" style="overflow-y:scroll; overflow-x:hidden; color:black; position:relative; top:5px; width:100%; height:calc(100% - 45px); border-color:lightgrey; border-radius:5px; border-width:1px; border-style:solid; padding:5px;">
-
+            <p class="text-secondary">Only versions that work with this server are shown.</p>
+            <div class="input-group mb-2" id="modrinthSearchGroup">
+                <span class="input-group-text"><i class="bi bi-search"></i></span>
+                <input id="modrinthContentSearchBar" onkeyup="modrinthContentSearchDebounced();" class="form-control" type="text" placeholder="Search Modrinth" autocomplete="off">
+                <button id="modrinthContentSearchButton" onclick="modrinthContentSearch();" class="btn btn-outline-light"><span id="modrinthContentSearchButtonImage">Search</span></button>
             </div>
+            <div id="modrinthContentSearchResults"></div>
         </div>
+        <script>modrinthContentSearch();</script>
     ';
+}
+function timeAgo(string $date):string{
+    try{
+        $interval = (new DateTime())->diff(new DateTime($date));
+    }
+    catch(Exception $e){
+        return "";
+    }
+    if($interval->y > 0){
+        return $interval->y . ' year' . ($interval->y > 1 ? 's' : '') . ' ago';
+    }
+    if($interval->m > 0){
+        return $interval->m . ' month' . ($interval->m > 1 ? 's' : '') . ' ago';
+    }
+    if($interval->d >= 7){
+        $weeks = (int) floor($interval->d / 7);
+        return $weeks . ' week' . ($weeks > 1 ? 's' : '') . ' ago';
+    }
+    if($interval->d > 0){
+        return $interval->d . ' day' . ($interval->d > 1 ? 's' : '') . ' ago';
+    }
+    return "today";
+}
+function contentPage(string $type, string $plural, string $singular, $contents):string{
+    $html = '
+        <div class="mcsPage">
+            <div class="d-flex align-items-center gap-2 mb-1">
+                <h4 class="mb-0">' . $plural . '</h4>
+                <button class="btn btn-primary btn-sm ms-auto" onclick="setModrinthContentType(\'' . $type . '\'); setContentPage(\'' . strtolower($plural) . '_addnew\');"><i class="bi bi-plus-lg"></i> Add ' . strtolower($singular) . '</button>
+            </div>
+    ';
+    if(!is_array($contents)){
+        return $html . '<div class="alert alert-danger">The ' . strtolower($plural) . ' couldn\'t be listed.</div></div>';
+    }
+    $html .= '<p class="text-secondary">' . count($contents) . ' ' . strtolower(count($contents) === 1 ? $singular : $plural) . '. To remove one, delete its file in Files.</p>';
+    if($contents === []){
+        return $html . '</div>';
+    }
+    $html .= '<table class="table table-dark table-sm align-middle"><thead><tr><th>File</th><th>From</th></tr></thead><tbody>';
+    foreach($contents as $fileName => $fileData){
+        $projectId = is_array($fileData) && is_string($fileData['projectId'] ?? null) ? $fileData['projectId'] : null;
+        $html .= '<tr><td class="text-break">' . esc((string) $fileName) . '</td><td>'
+            . ($projectId !== null ? '<a class="link-light" target="_blank" rel="noopener" href="https://modrinth.com/project/' . esc(rawurlencode($projectId)) . '">Modrinth <i class="bi bi-box-arrow-up-right small"></i></a>' : '<span class="text-secondary">Added by hand</span>')
+            . '</td></tr>';
+    }
+    return $html . '</tbody></table></div>';
 }

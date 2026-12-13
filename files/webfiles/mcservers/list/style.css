@@ -1,43 +1,81 @@
-.server{
-    position:relative;
-    width:350px;
-    height:120px;
-    border-radius:5px;
-    background-color:rgb(47, 49, 51);
-    margin-top:10px;
-    margin-left:10px;
-    overflow:hidden;
+#serverListPage{
+    padding: 12px;
+    max-width: 1500px;
+}
+.listCard{
+    background-color: #2b2d30;
+    border: 1px solid #3a3d41;
+    border-radius: 8px;
+    padding: 12px 14px;
+}
+#serverGrid{
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 12px;
+}
+.serverCard{
+    transition: border-color 0.15s ease;
+}
+.serverCard:hover{
+    border-color: #5a5e63;
+}
+.serverName{
+    color: #fff;
+    font-size: 1.25rem;
+    font-weight: 500;
+    text-decoration: none;
+    min-width: 0;
+}
+.serverName:hover{
+    text-decoration: underline;
+}
+.stateButton{
+    min-width: 92px;
+}
+.memoryBar{
+    display: flex;
+    height: 22px;
+    border-radius: 6px;
+    overflow: hidden;
+    background-color: #1c1e20;
+    border: 1px solid #3a3d41;
+}
+.memoryServers{
+    background-color: #2f9e6e;
+}
+#memoryServersPart{
+    display: flex;
+    transition: width 0.4s ease;
+}
+.memoryPiece{
+    height: 100%;
+    background-color: #2f9e6e;
+    border-right: 1px solid #1c1e20;
+}
+.memoryPiece:nth-child(even){
+    background-color: #3cb582;
+}
+.memoryPiece:last-child{
+    border-right: none;
+}
+.memoryOther{
+    background-color: #6c757d;
+    transition: width 0.4s ease;
+}
+.memoryFree{
+    background-color: #1c1e20;
+    border: 1px solid #5a5e63;
+}
+.memoryLegend{
+    display: flex;
+    flex-wrap: wrap;
+    gap: 18px;
+}
+.memoryDot{
     display: inline-block;
-}
-.id{
-    position:absolute;
-    bottom:47px;
-    right:5px;
-    font-size:1.1rem;
-}
-.name{
-    position:absolute;
-    top:-1px;
-    left:6px;
-    font-size:1.6rem;
-}
-.status-word{
-    position:relative;
-    top:6px;
-    font-size:1.2rem;
-}
-.serverinfo{
-    position:absolute;
-    bottom:4px;
-    left:8px;
-}
-.statebutton{
-    position:absolute;
-    bottom:5px;
-    right:5px;
-    width:125px;
-    border-radius:4px;
-    height:40px;
-    border-style:none;
-    background-color:lightgrey;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    margin-right: 6px;
+    vertical-align: -1px;
 }
