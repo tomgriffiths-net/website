@@ -38,10 +38,17 @@ if($f === "listVersions"){
     $args = [$_GET['type'], $_GET['channel']];
     if(isset($_GET['min'])){
         $args[] = $_GET['min'];
+        // On the update page the current version is included, for newer builds of it.
+        $args[] = ($_GET['includemin'] ?? "") === "1";
     }
 
     $versions = customAction("mcservers", "listVersions", $args);
-    foreach(is_array($versions) ? $versions : [] as $version){
+    if(!is_array($versions) || $versions === []){
+        echo '<option value="">' . (is_array($versions) ? "No versions found" : "Failed to get the versions") . '</option>';
+        echo '<script>document.getElementById("specialversions").replaceChildren();</script>';
+        exit;
+    }
+    foreach($versions as $version){
         echo '<option value="' . esc($version) . '">' . esc($version) . '</option>';
     }
 
@@ -225,6 +232,11 @@ elseif($f === "updateServer"){
     }
     if(!isset($_GET['specialversion'])){
         echo "Special Version not set";
+        exit;
+    }
+
+    if($_GET['version'] === "" || $_GET['specialversion'] === ""){
+        echo "Pick a version and a minor version to update to";
         exit;
     }
 
@@ -755,7 +767,7 @@ elseif($f === "manager_page_update"){
     if(is_array($channels) && !empty($channels)){
         echo '
             <h5>Select update channel:<br></h5>
-            <select id="channels" class="form-select" onchange="' . esc('updateVersions(' . jsString($serverInfo['version']['type']) . ',' . jsString($serverInfo['version']['version']) . ');') . '">
+            <select id="channels" class="form-select" onchange="' . esc('updateVersions(' . jsString($serverInfo['version']['type']) . ',' . jsString($serverInfo['version']['version']) . ', true);') . '">
                 ';
                 foreach($channels as $channel){
                     $name = ucfirst($channel);
@@ -763,7 +775,6 @@ elseif($f === "manager_page_update"){
                 }
                 echo '
             </select>
-            <script>updateVersions(' . jsString($serverInfo['version']['type']) . ',' . jsString($serverInfo['version']['version']) . ');</script>
             <br>
         ';
     }
@@ -778,6 +789,7 @@ elseif($f === "manager_page_update"){
         <select id="specialversions" class="form-select">
         </select>
         <br>
+        <script>updateVersions(' . jsString($serverInfo['version']['type']) . ',' . jsString($serverInfo['version']['version']) . ', true);</script>
 
         <button class="btn btn-success" onclick="ajax(\'/mcservers/api/?function=updateServer&id=' . $id . '&version=\' + encodeURIComponent(document.getElementById(\'versions\').value) + \'&specialversion=\' + encodeURIComponent(document.getElementById(\'specialversions\').value),\'content\');">Update</button>
     ';

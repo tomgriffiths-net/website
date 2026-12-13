@@ -321,7 +321,7 @@ function modrinthContentApply(projectId, projectVersion){
     }, 500);
 }
 
-function updateVersions(type, min=null){
+function updateVersions(type, min=null, includeMin=false){
     let url = "/mcservers/api/?function=listVersions&noid=true&type=" + encodeURIComponent(type);
 
     const channels = document.getElementById("channels");
@@ -330,12 +330,16 @@ function updateVersions(type, min=null){
     }
 
     if(min){
-        url += "&min=" + encodeURIComponent(min);
+        url += "&min=" + encodeURIComponent(min) + (includeMin ? "&includemin=1" : "");
     }
 
     ajax(url, "versions");
 }
 function updateSpecialVersions(type){
+    if(document.getElementById("versions").value === ""){
+        document.getElementById("specialversions").replaceChildren();
+        return;
+    }
     let url = "/mcservers/api/?function=listSpecialVersions&noid=true&type=" + encodeURIComponent(type) + "&version=" + encodeURIComponent(document.getElementById("versions").value);
 
     const channels = document.getElementById("channels");
