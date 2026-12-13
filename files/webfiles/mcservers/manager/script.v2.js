@@ -358,6 +358,7 @@ const proxyFixLabels = {
     installPcf: "Install it from Modrinth",
     pcfConfig: "Set it",
     paperVelocity: "Set it",
+    spigotBungeecord: "Turn it off",
     restart: "Restart now"
 };
 
