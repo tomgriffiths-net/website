@@ -6,7 +6,8 @@ const stateLooks = {
     stopping: {text: "Stopping", badge: "text-bg-warning", button: "Stopping...", buttonClass: "btn-outline-secondary", busy: true},
     backup: {text: "Backing up", badge: "text-bg-info", button: "Backing up", buttonClass: "btn-outline-secondary", busy: true},
     unreachable: {text: "PC offline", badge: "text-bg-dark border border-secondary", button: "Start", buttonClass: "btn-outline-secondary", busy: true},
-    moving: {text: "Moving", badge: "text-bg-info", button: "Moving...", buttonClass: "btn-outline-secondary", busy: true}
+    moving: {text: "Moving", badge: "text-bg-info", button: "Moving...", buttonClass: "btn-outline-secondary", busy: true},
+    restoring: {text: "Restoring", badge: "text-bg-info", button: "Restoring...", buttonClass: "btn-outline-secondary", busy: true}
 };
 let listStates = {};
 let listMemory = {};
@@ -108,9 +109,12 @@ function showPcMemory(section, pc){
         return;
     }
     if(!pc.total){
-        total.textContent = "The memory couldn't be read";
+        // Why is in PHP-CLI's log on that PC too.
+        total.textContent = "The memory couldn't be read" + (pc.problem ? " (hover for why)" : "");
+        total.title = pc.problem || "";
         return;
     }
+    total.title = "";
     let percent = mb => (mb / pc.total * 100) + "%";
     total.textContent = formatMB(pc.total - pc.available) + " used of " + formatMB(pc.total);
 

@@ -55,7 +55,8 @@ const homeStateLooks = {
     online: {text: "Stop Server", className: "btn-danger"},
     stopping: {text: "Stopping...", className: "btn-warning", busy: true},
     backup: {text: "Backing up", className: "btn-info", busy: true},
-    moving: {text: "Moving to another PC", className: "btn-info", busy: true}
+    moving: {text: "Moving to another PC", className: "btn-info", busy: true},
+    restoring: {text: "Restoring a backup", className: "btn-info", busy: true}
 };
 function formatMB(mb){
     return mb >= 1024 ? (mb / 1024).toFixed(1) + " GB" : Math.round(mb) + " MB";
@@ -132,6 +133,11 @@ function showBackupStatus(job){
         if(job['kind'] === "restart"){
             status.textContent = job['phase'] === "waiting" ? "Restart in " + job['secondsLeft'] + "s" : "Restarting";
             cancelButton.style.display = job['phase'] === "waiting" ? "" : "none";
+            return;
+        }
+        if(job['kind'] === "restore"){
+            status.textContent = restorePhaseText(job);
+            cancelButton.style.display = (job['phase'] === "waiting" || job['phase'] === "queued") ? "" : "none";
             return;
         }
         let what = (job['auto'] ? "Automatic backup " : "Backup ") + job['name'];
@@ -763,6 +769,7 @@ function backupPageInit(data){
     backupData = data;
     renderBackupSettings();
     renderBackupList();
+    pollRestore(true);
 }
 function backupField(labelText, input, help){
     let row = makeElement('div', 'row mb-2 align-items-center');
@@ -865,6 +872,22 @@ function renderBackupSettings(){
     schedule.appendChild(backupField("", backupSwitch('backupSkipUnused', settings.skipIfUnused, "Skip the backup if the server hasn't been started since its last one")));
     holder.appendChild(schedule);
 
+    // OneDrive works whether or not backups are made automatically, so it isn't part of the schedule.
+    if(backupData.oneDrive){
+        let oneDrive = makeElement('div', 'mt-3 pt-3 border-top border-secondary');
+        oneDrive.appendChild(backupSwitch('backupOnlineOnly', settings.onlineOnly, "Keep only the newest backup on this PC, the others online-only in OneDrive"));
+        let hours = backupNumberInput("backupOnlineHours", settings.onlineOnlyAfterHours, 1, 8760, "any");
+        hours.style.maxWidth = "140px";
+        oneDrive.appendChild(backupField("Once a backup is (hours old)", hours, "Gives OneDrive time to upload a backup before its space on this PC is freed. Backups set to always stay on this PC are left alone."));
+        if(backupData.oneDriveBy){
+            oneDrive.appendChild(makeElement('div', 'form-text', "This server's backups are in the OneDrive folder on " + backupData.oneDriveBy + " (" + backupData.oneDrive + "), which it reaches over the network, so " + backupData.oneDriveBy + " makes them online-only."));
+        }
+        holder.appendChild(oneDrive);
+    }
+    else if(backupData.windows){
+        holder.appendChild(makeElement('div', 'form-text mt-3', "Backups can be kept online-only in OneDrive when the backups folder (" + backupData.backupsFolder + ") is inside a OneDrive folder."));
+    }
+
     updateBackupEnabled();
 }
 function updateBackupEnabled(){
@@ -924,8 +947,13 @@ function readBackupSettings(){
         keep: {daily: whole('backupKeep_daily'), weekly: whole('backupKeep_weekly'), monthly: whole('backupKeep_monthly')},
         maxSizeGB: number('backupMaxSize'),
         warnPlayersMinutes: number('backupWarn'),
-        skipIfUnused: document.getElementById('backupSkipUnused').checked
+        skipIfUnused: document.getElementById('backupSkipUnused').checked,
+        ...backupOnlineSettings()
     };
+}
+function backupOnlineSettings(){
+    let onlineOnly = document.getElementById('backupOnlineOnly');
+    return onlineOnly ? {onlineOnly: onlineOnly.checked, onlineOnlyAfterHours: Number(document.getElementById('backupOnlineHours').value)} : {};
 }
 function saveBackupSettings(){
     let result = document.getElementById('backupSaveResult');
@@ -940,8 +968,8 @@ function saveBackupSettings(){
         }
     }
     else{
-        // Only turning them off: the other settings stay as they were.
-        settings = {enabled: false};
+        // Only turning them off: the other settings stay as they were, apart from OneDrive's, which aren't part of the schedule.
+        settings = {enabled: false, ...backupOnlineSettings()};
     }
     button.disabled = true;
     showProxyMessage(result, "Saving...", "secondary");
@@ -995,7 +1023,8 @@ function renderBackupList(){
 
     let table = makeElement('table', 'table table-dark table-sm align-middle');
     let head = makeElement('tr');
-    for(let title of ["Name", "Made", "Size", "Kind", ""]){
+    let oneDrive = Boolean(backupData.oneDrive);
+    for(let title of ["Name", "Made", "Size", "Kind", "", ...(oneDrive ? ["Where"] : []), ""]){
         head.appendChild(makeElement('th', '', title));
     }
     table.appendChild(makeElement('thead')).appendChild(head);
@@ -1016,6 +1045,41 @@ function renderBackupList(){
             note.classList.add('text-secondary');
         }
         row.appendChild(note);
+        if(oneDrive){
+            row.appendChild(makeElement('td', 'small text-nowrap ' + (backup.storage === "online" ? "text-info" : ""), backupStorageNames[backup.storage] || "?"));
+        }
+        let buttons = makeElement('td', 'text-end text-nowrap');
+        let restore = makeElement('button', 'btn btn-sm btn-outline-light restoreButton', "Restore");
+        restore.disabled = restoreRunning;
+        restore.onclick = () => askRestore(backup);
+        buttons.appendChild(restore);
+        if(oneDrive && backup.storage){
+            let online = backup.storage === "online";
+            let move = makeElement('button', 'btn btn-sm btn-outline-info ms-1 backupStorageButton', online ? "Keep on this PC" : "Make online-only");
+            move.title = online ? "Download it from OneDrive and always keep it on this PC" : "OneDrive frees its space on this PC once it has uploaded it";
+            move.onclick = () => backupAction("backup_storage", {backup: backup.name, where: online ? "local" : "online"}, move);
+            buttons.appendChild(move);
+        }
+        let remove = makeElement('button', 'btn btn-sm btn-outline-danger ms-1 backupDeleteButton', "Delete");
+        remove.onclick = () => {
+            // A second click within 4 seconds deletes it.
+            if(remove.dataset.armed){
+                backupAction("backup_delete", {backup: backup.name}, remove);
+                return;
+            }
+            remove.dataset.armed = "1";
+            remove.textContent = "Really delete?";
+            remove.classList.replace('btn-outline-danger', 'btn-danger');
+            setTimeout(() => {
+                if(remove.isConnected && remove.dataset.armed && !remove.disabled){
+                    delete remove.dataset.armed;
+                    remove.textContent = "Delete";
+                    remove.classList.replace('btn-danger', 'btn-outline-danger');
+                }
+            }, 4000);
+        };
+        buttons.appendChild(remove);
+        row.appendChild(buttons);
         body.appendChild(row);
     }
     table.appendChild(body);
@@ -1509,4 +1573,135 @@ function showMove(job){
     for(let warning of job.warnings || []){
         holder.appendChild(makeElement('div', 'mt-1 small text-warning', warning));
     }
+}
+
+// Deleting backups, and where they are in OneDrive.
+const backupStorageNames = {local: "On this PC", online: "Online only", pinned: "Always on this PC"};
+function backupAction(apiFunction, data, button){
+    button.disabled = true;
+    button.textContent = "Working...";
+    fetch('/mcservers/api/?function=' + apiFunction + '&id=' + serverId, {method: "POST", body: JSON.stringify(data)})
+        .then(response => response.json())
+        .then(result => {
+            if(result.overview){
+                backupData = result.overview;
+                renderBackupList();
+            }
+            if(!result.success){
+                showRestoreText(result.error, "danger");
+            }
+            else if(apiFunction === "backup_delete"){
+                showRestoreText("Deleted backup " + data.backup + ".", "success");
+            }
+        })
+        .catch(error => showRestoreText("Failed: " + error, "danger"));
+}
+
+// Restoring a backup, on the Backups page.
+let restoreRunning = false;
+function restorePhaseText(job){
+    let name = job['name'];
+    switch(job['phase']){
+        case "waiting": return "Restoring backup " + name + " in " + job['secondsLeft'] + "s";
+        case "queued": return job['waitingForAnotherBackup'] ? "Restoring backup " + name + " is waiting for another server's backup to finish" : "Restoring backup " + name + " is starting";
+        case "stopping": return "Stopping the server to restore backup " + name;
+        case "backup": return "Backing up the server as it is now (" + job['beforeName'] + "), before restoring " + name;
+        case "restoring": return "Extracting backup " + name;
+        case "cleaning": return "Restored backup " + name + ", deleting the replaced files";
+        default: return "Restoring backup " + name;
+    }
+}
+function askRestore(backup){
+    let holder = document.getElementById('restoreStatus');
+    holder.replaceChildren();
+    holder.hidden = false;
+    let box = makeElement('div', 'alert alert-warning mb-0');
+    box.appendChild(makeElement('div', 'mb-2', "Restore " + backup.name + " (made " + backup.date + ")? The server's files are replaced with the backup's. If it is running, players are warned, it is stopped for the restore and started again afterwards."
+        + (backup.storage === "online" ? " It is online-only, so OneDrive downloads it first, which can take a while." : "")));
+    let first = backupSwitch('restoreBackupFirst', true, "Back up the server as it is now first, as a backup by hand");
+    let keep = backupSwitch('restoreKeepBackup', true, "Keep " + backup.name + " afterwards");
+    box.appendChild(first);
+    box.appendChild(keep);
+    let go = makeElement('button', 'btn btn-sm btn-warning me-2 mt-2', "Restore");
+    go.onclick = () => startRestore(backup.name);
+    let cancel = makeElement('button', 'btn btn-sm btn-outline-secondary mt-2', "Cancel");
+    cancel.onclick = () => holder.hidden = true;
+    box.appendChild(go);
+    box.appendChild(cancel);
+    holder.appendChild(box);
+    holder.scrollIntoView({block: "nearest"});
+}
+function startRestore(name){
+    let backupFirst = document.getElementById('restoreBackupFirst').checked;
+    let keepBackup = document.getElementById('restoreKeepBackup').checked;
+    showRestoreText("Starting...", "");
+    fetch('/mcservers/api/?function=restore_backup&id=' + serverId, {method: "POST", body: JSON.stringify({backup: name, backupFirst: backupFirst, keepBackup: keepBackup})})
+        .then(response => response.json())
+        .then(result => {
+            if(!result.success){
+                showRestoreText(result.error, "danger");
+                return;
+            }
+            setRestoreRunning(true);
+            setTimeout(pollRestore, 500);
+        })
+        .catch(error => showRestoreText("Couldn't start the restore: " + error, "danger"));
+}
+function showRestoreText(text, kind, extra){
+    let holder = document.getElementById('restoreStatus');
+    if(!holder){
+        return;
+    }
+    holder.replaceChildren(makeElement('div', kind ? 'text-' + kind : '', text));
+    for(let line of extra || []){
+        holder.appendChild(makeElement('div', 'small text-warning mt-1', line));
+    }
+    holder.hidden = false;
+}
+function setRestoreRunning(running){
+    restoreRunning = running;
+    for(let button of document.querySelectorAll('.restoreButton')){
+        button.disabled = running;
+    }
+}
+// Shows how a restore is going until it has finished. On opening the page, only if one is going on.
+function pollRestore(opening){
+    if(!document.getElementById('restoreStatus')){
+        return; // another page
+    }
+    fetch('/mcservers/api/?function=backup_status&overview=1&id=' + serverId)
+        .then(response => response.json())
+        .then(result => {
+            if(!result.success){
+                if(!opening){
+                    setTimeout(pollRestore, 3000);
+                }
+                return;
+            }
+            let job = result.job;
+            if(job && job.kind === "restore"){
+                setRestoreRunning(true);
+                showRestoreText(restorePhaseText(job), "");
+                setTimeout(pollRestore, 1500);
+                return;
+            }
+            if(opening && !restoreRunning){
+                return;
+            }
+            setRestoreRunning(false);
+            let last = result.lastResult;
+            if(last && last.kind === "restore"){
+                if(last.success){
+                    showRestoreText("Restored backup " + last.name + "." + (last.beforeName ? " The server as it was is backup " + last.beforeName + "." : ""), "success", last.warnings);
+                }
+                else{
+                    showRestoreText("Backup " + last.name + " wasn't restored: " + last.error, "danger", last.warnings);
+                }
+            }
+            if(result.overview){
+                backupData = result.overview;
+                renderBackupList();
+            }
+        })
+        .catch(() => setTimeout(pollRestore, 3000));
 }

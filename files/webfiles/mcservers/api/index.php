@@ -548,11 +548,50 @@ elseif($f === "manager_page_backups"){
 
             <hr>
             <h4>Backups</h4>
-            <p class="text-secondary">To back up now or at a set time, use the buttons on the Home page.</p>
+            <p class="text-secondary">To back up now or at a set time, use the buttons on the Home page. Backups on this PC can be restored, which replaces the server\'s files with the backup\'s.</p>
+            <div id="restoreStatus" class="mb-3" hidden></div>
             <div id="backupList"></div>
         </div>
         <script>backupPageInit(' . jsString($overview) . ');</script>
     ';
+}
+elseif($f === "backup_delete" || $f === "backup_storage"){
+    // Deleting a backup, or making it online-only or kept on the PC when it is in OneDrive.
+    $data = json_decode((string) file_get_contents('php://input'), true);
+    if(!is_array($data) || !is_string($data['backup'] ?? null)){
+        echo json_encode(['success' => false, 'error' => "No backup was chosen"]);
+        exit;
+    }
+    $result = $f === "backup_delete"
+        ? customAction("mcservers", "deleteBackup", [$id, $data['backup']])
+        : customAction("mcservers", "setBackupStorage", [$id, $data['backup'], (string) ($data['where'] ?? "")]);
+    if(!is_array($result)){
+        echo json_encode(['success' => false, 'error' => "Failed to contact the server manager, or mcservers is older than 1.35.0"]);
+        exit;
+    }
+    $result['overview'] = customAction("mcservers", "backupOverview", [$id]);
+    echo json_encode($result);
+}
+elseif($f === "restore_backup"){
+    $data = json_decode((string) file_get_contents('php://input'), true);
+    if(!is_array($data) || !is_string($data['backup'] ?? null)){
+        echo json_encode(['success' => false, 'error' => "No backup was chosen"]);
+        exit;
+    }
+    $result = website_mcservers::manage($id, "queueRestore", ['backup' => $data['backup'], 'backupFirst' => ($data['backupFirst'] ?? true) !== false, 'keepBackup' => ($data['keepBackup'] ?? true) !== false]);
+    echo json_encode(is_array($result) ? $result : ['success' => false, 'error' => "Failed to contact the server manager, or mcservers is older than 1.34.0"]);
+}
+elseif($f === "backup_status"){
+    // How a backup, restart or restore of the server is going, with its backups for showing them again once a restore has finished.
+    $result = website_mcservers::manage($id, "backupStatus");
+    if(!is_array($result)){
+        echo json_encode(['success' => false, 'error' => "Failed to contact the server manager"]);
+        exit;
+    }
+    if(isset($_GET['overview'])){
+        $result['overview'] = customAction("mcservers", "backupOverview", [$id]);
+    }
+    echo json_encode($result);
 }
 elseif($f === "backup_settings_save"){
     $data = json_decode((string) file_get_contents('php://input'), true);
@@ -561,7 +600,7 @@ elseif($f === "backup_settings_save"){
         exit;
     }
     $changes = [];
-    foreach(['enabled', 'time', 'days', 'keep', 'maxSizeGB', 'skipIfUnused', 'warnPlayersMinutes'] as $key){
+    foreach(['enabled', 'time', 'days', 'keep', 'maxSizeGB', 'skipIfUnused', 'warnPlayersMinutes', 'onlineOnly', 'onlineOnlyAfterHours'] as $key){
         if(array_key_exists($key, $data)){
             $changes[$key] = $data[$key];
         }
