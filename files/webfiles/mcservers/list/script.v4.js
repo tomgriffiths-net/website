@@ -4,7 +4,9 @@ const stateLooks = {
     starting: {text: "Starting", badge: "text-bg-warning", button: "Starting...", buttonClass: "btn-outline-secondary", busy: true},
     online: {text: "Online", badge: "text-bg-success", button: "Stop", buttonClass: "btn-outline-danger"},
     stopping: {text: "Stopping", badge: "text-bg-warning", button: "Stopping...", buttonClass: "btn-outline-secondary", busy: true},
-    backup: {text: "Backing up", badge: "text-bg-info", button: "Backing up", buttonClass: "btn-outline-secondary", busy: true}
+    backup: {text: "Backing up", badge: "text-bg-info", button: "Backing up", buttonClass: "btn-outline-secondary", busy: true},
+    unreachable: {text: "PC offline", badge: "text-bg-dark border border-secondary", button: "Start", buttonClass: "btn-outline-secondary", busy: true},
+    moving: {text: "Moving", badge: "text-bg-info", button: "Moving...", buttonClass: "btn-outline-secondary", busy: true}
 };
 let listStates = {};
 let listMemory = {};
@@ -63,6 +65,14 @@ function listRefresh(){
     fetch('/mcservers/api/?noid=true&function=list_status')
         .then(response => response.json())
         .then(data => {
+            // A server that moved to another PC belongs in another section of the page.
+            for(let [serverId, node] of Object.entries(data.nodes || {})){
+                let section = document.getElementById('server' + serverId)?.closest('.pcSection');
+                if(section && section.dataset.node !== node && data.states[serverId] !== "moving"){
+                    window.location.reload();
+                    return;
+                }
+            }
             for(let [serverId, state] of Object.entries(data.states || {})){
                 // A click shows starting/stopping straight away, the manager says so a moment later.
                 if(state !== listStates[serverId]){
@@ -73,35 +83,52 @@ function listRefresh(){
         })
         .catch(error => console.log("Failed to refresh the servers: " + error));
 }
+// memory is ['nodes' => one overview per PC], each section of the page shows its own PC.
 function showMemory(memory){
-    let total = document.getElementById('memoryTotalText');
-    if(!memory || !memory.total){
-        total.textContent = "The computer's memory couldn't be read";
-        return;
+    listMemory = {};
+    for(let pc of (memory && memory.nodes) || []){
+        Object.assign(listMemory, pc.perServer || {});
     }
-    listMemory = memory.perServer || {};
     for(let serverId of Object.keys(listStates)){
         showServerMemory(serverId);
     }
-    let percent = mb => (mb / memory.total * 100) + "%";
-    let free = memory.available;
-    total.textContent = formatMB(memory.total - free) + " used of " + formatMB(memory.total);
+    for(let pc of (memory && memory.nodes) || []){
+        let section = document.querySelector('.pcSection[data-node="' + CSS.escape(pc.node) + '"]');
+        if(section){
+            showPcMemory(section, pc);
+        }
+    }
+}
+function showPcMemory(section, pc){
+    let total = section.querySelector('.memoryTotalText');
+    if(!pc.reachable){
+        total.textContent = "Can't be reached";
+        section.querySelector('.memoryServersPart').style.width = "0%";
+        section.querySelector('.memoryOtherPart').style.width = "0%";
+        return;
+    }
+    if(!pc.total){
+        total.textContent = "The memory couldn't be read";
+        return;
+    }
+    let percent = mb => (mb / pc.total * 100) + "%";
+    total.textContent = formatMB(pc.total - pc.available) + " used of " + formatMB(pc.total);
 
     // The Minecraft part is split into one piece per running server, so hovering shows which is which.
-    let serversPart = document.getElementById('memoryServersPart');
-    serversPart.style.width = percent(memory.servers);
+    let serversPart = section.querySelector('.memoryServersPart');
+    serversPart.style.width = percent(pc.servers);
     serversPart.replaceChildren();
-    let ids = Object.keys(listMemory).sort((a, b) => listMemory[b] - listMemory[a]);
-    for(let serverId of ids){
+    let perServer = pc.perServer || {};
+    for(let serverId of Object.keys(perServer).sort((a, b) => perServer[b] - perServer[a])){
         let piece = document.createElement('div');
         piece.className = "memoryPiece";
-        piece.style.width = (memory.servers ? listMemory[serverId] / memory.servers * 100 : 0) + "%";
+        piece.style.width = (pc.servers ? perServer[serverId] / pc.servers * 100 : 0) + "%";
         let card = document.getElementById('server' + serverId);
-        piece.title = (card ? card.dataset.name + " (" + serverId + ")" : "Server " + serverId) + ": " + formatMB(listMemory[serverId]);
+        piece.title = (card ? card.dataset.name + " (" + serverId + ")" : "Server " + serverId) + ": " + formatMB(perServer[serverId]);
         serversPart.appendChild(piece);
     }
-    document.getElementById('memoryOtherPart').style.width = percent(memory.other);
-    document.getElementById('memoryServersText').textContent = formatMB(memory.servers);
-    document.getElementById('memoryOtherText').textContent = formatMB(memory.other);
-    document.getElementById('memoryFreeText').textContent = formatMB(free);
+    section.querySelector('.memoryOtherPart').style.width = percent(pc.other);
+    section.querySelector('.memoryServersText').textContent = formatMB(pc.servers);
+    section.querySelector('.memoryOtherText').textContent = formatMB(pc.other);
+    section.querySelector('.memoryFreeText').textContent = formatMB(pc.available);
 }

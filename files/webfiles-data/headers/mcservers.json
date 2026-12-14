@@ -17,6 +17,10 @@
         {
             "name": "Whitelists",
             "link": "\/mcservers\/whitelist\/"
+        },
+        {
+            "name": "Nodes",
+            "link": "\/mcservers\/nodes\/"
         }
     ]
 }

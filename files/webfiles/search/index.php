@@ -29,6 +29,7 @@ if(isset($_GET['eventSearch'])){
         '/mcservers/list/' => 'Minecraft servers list',
         '/mcservers/manager/create/' => 'Create Minecraft server',
         '/mcservers/whitelist/' => 'Minecraft server whitelists',
+        '/mcservers/nodes/' => 'Minecraft server nodes (other PCs)',
         '/pkgmgr/' => 'PHP-CLI packages',
         '/watchfolder/' => 'Watchfolder',
         '/website/' => 'Websites manager'
@@ -63,7 +64,9 @@ if(isset($_GET['eventSearch'])){
         }
     }
     if(isset($packages['mcservers'])){
-        $serverIds = runfunction('mcservers::allServers()');
+        // getManagerStates includes the servers on other PCs.
+        $serverStates = customAction("mcservers", "getManagerStates", [true]);
+        $serverIds = is_array($serverStates) ? array_map('strval', array_keys($serverStates)) : null;
 
         if(is_array($serverIds)){
             foreach($serverIds as $serverId){
@@ -73,7 +76,8 @@ if(isset($_GET['eventSearch'])){
             }
 
             foreach($serverIds as $serverId){
-                $serverData = runfunction('mcservers::serverInfo("' . $serverId . '");');
+                $state = $serverStates[$serverId];
+                $serverData = ['name' => $state['name'] ?? null, 'version' => ['type' => $state['type'] ?? null, 'version' => $state['version'] ?? null]];
 
                 if(!is_array($serverData)){
                     if(strpos($q, $serverId) !== false){

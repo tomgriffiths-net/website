@@ -10,7 +10,14 @@ if($f === false || empty($f)){
     exit;
 }
 
+// Files on another PC (a mcservers node) are read and written by that PC.
+$fileNode = isset($_GET['node']) && preg_match('/^[a-z0-9_-]{1,32}$/', (string) $_GET['node']) === 1 ? (string) $_GET['node'] : "";
+
 if($f === "filesList"){
+    if($fileNode !== "" && (!isset($_GET['path']) || empty($_GET['path']))){
+        echo '<p style="position:absolute; top:10%; left:50%; transform:translateX(-50%);">No folder was given.</p>';
+        exit;
+    }
     if(!isset($_GET['path']) || empty($_GET['path'])){
         $cliCwd = runfunction('getcwd()');
         if(!is_string($cliCwd)){
@@ -30,8 +37,9 @@ if($f === "filesList"){
         </script>
     ';
 
-    if(runfunction("is_file(base64_decode('" . base64_encode($_GET['path']) . "'))")){
-        $contents = runfunction("file_get_contents(base64_decode('" . base64_encode($_GET['path']) . "'))");
+    $nodeRead = $fileNode !== "" ? customAction("mcservers", "nodeFiles", [$fileNode, "read", (string) $_GET['path']]) : null;
+    if($fileNode !== "" ? (is_array($nodeRead) && $nodeRead['isFile']) : runfunction("is_file(base64_decode('" . base64_encode($_GET['path']) . "'))")){
+        $contents = $fileNode !== "" ? $nodeRead['contents'] : runfunction("file_get_contents(base64_decode('" . base64_encode($_GET['path']) . "'))");
         if(!is_string($contents)){
             echo '
                 <p style="position:absolute; top:10%; left:50%; transform:translateX(-50%);">Failed to get contents for file ' . esc($_GET['path']) . '</p>
@@ -45,7 +53,7 @@ if($f === "filesList"){
         ';
     }
     else{
-        $files = runfunction("website::listFiles(base64_decode('" . base64_encode($_GET['path']) . "'))");
+        $files = $fileNode !== "" ? customAction("mcservers", "nodeFiles", [$fileNode, "list", (string) $_GET['path']]) : runfunction("website::listFiles(base64_decode('" . base64_encode($_GET['path']) . "'))");
         if(!is_array($files)){
             echo '
                 <p style="position:absolute; top:10%; left:50%; transform:translateX(-50%);">Failed to list files for ' . esc($_GET['path']) . '</p>
@@ -97,7 +105,8 @@ elseif($f === "filesListSave"){
         exit;
     }
 
-    if(!runfunction("file_put_contents(base64_decode('" . base64_encode($_GET['file']) . "'), base64_decode('" . base64_encode($contents) . "'))")){
+    $saved = $fileNode !== "" ? customAction("mcservers", "nodeFiles", [$fileNode, "write", (string) $_GET['file'], $contents]) : runfunction("file_put_contents(base64_decode('" . base64_encode($_GET['file']) . "'), base64_decode('" . base64_encode($contents) . "'))");
+    if(!$saved){
         echo 'alert("Failed");';
         exit;
     }

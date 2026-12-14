@@ -213,7 +213,9 @@ elseif($f === "createServer"){
         ]
     ];
 
-    $server = customAction("mcservers", "createServer", [$version, $serverData]);
+    // The main PC picks an id no PC uses, and makes the server on the PC chosen.
+    $node = is_string($data['node'] ?? null) && preg_match('/^[a-z0-9_-]{0,32}$/', $data['node']) === 1 ? $data['node'] : "";
+    $server = customAction("mcservers", "createServerOn", [$node, $version, $serverData]);
     if($server){
         echo '
             <p>Created!</p>
@@ -351,15 +353,21 @@ elseif($f === "manager_page_proxy"){
     // The servers a route can use: mcservers servers that aren't proxies, then entries in velocity.toml that aren't mcservers servers.
     $servers = [];
     $states = customAction("mcservers", "getManagerStates", [true]);
+    // Servers on other PCs are reached over the network.
+    $proxyNode = is_array($states) ? (string) ($states[$id]['node'] ?? "") : "";
+    $otherPcs = false;
     foreach(is_array($states) ? $states : [] as $serverId => $info){
         $serverId = (string) $serverId;
+        $node = (string) ($info['node'] ?? "");
         if($serverId !== $id && ($info['type'] ?? "") !== "velocity"){
-            $servers[] = ['ref' => $serverId, 'label' => $serverId . " - " . ($info['name'] ?? "Server " . $serverId) . " (" . ucfirst((string) ($info['type'] ?? "unknown")) . ")"];
+            $where = $node === $proxyNode ? "" : ", on " . ($node === "" ? "the main PC" : $node);
+            $otherPcs = $otherPcs || $where !== "";
+            $servers[] = ['ref' => $serverId, 'node' => $node, 'label' => $serverId . " - " . ($info['name'] ?? "Server " . $serverId) . " (" . ucfirst((string) ($info['type'] ?? "unknown")) . $where . ")"];
         }
     }
     foreach($routes['servers'] as $name => $address){
         if($routes['serverIds'][$name] === null){
-            $servers[] = ['ref' => (string) $name, 'label' => $name . " (" . $address . ", not an mcservers server)"];
+            $servers[] = ['ref' => (string) $name, 'node' => $proxyNode, 'label' => $name . " (" . $address . ", not an mcservers server)"];
         }
     }
 
@@ -397,6 +405,7 @@ elseif($f === "manager_page_proxy"){
             <div id="proxyDefault"></div>
 
             <p class="text-secondary mt-2 mb-0">Which players can join each server is set on the <a class="text-light" href="/mcservers/whitelist/">Whitelists</a> page.</p>
+            ' . ($otherPcs ? '<p class="text-secondary small mt-2 mb-0">Servers on other PCs are reached over your network, so they listen on it rather than only on their own PC. Players who connect to one directly are turned away as they don\'t have the forwarding secret, as long as you don\'t forward its port on your router.</p>' : '') . '
 
             <div id="proxyOthers" class="mt-4"></div>
 
@@ -410,7 +419,7 @@ elseif($f === "manager_page_proxy"){
             <p class="text-secondary">Checks the proxy and the servers its routes use are set up to work together.</p>
             <div id="proxyChecks">Checking...</div>
         </div>
-        <script>proxyPageInit(' . jsString(['proxyId' => $id, 'bind' => $routes['bind'], 'servers' => $servers, 'routes' => $routeData, 'default' => array_map($ref, $routes['try']), 'others' => $others, 'cloudflare' => $cloudflare]) . ');</script>
+        <script>proxyPageInit(' . jsString(['proxyId' => $id, 'proxyNode' => $proxyNode, 'bind' => $routes['bind'], 'servers' => $servers, 'routes' => $routeData, 'default' => array_map($ref, $routes['try']), 'others' => $others, 'cloudflare' => $cloudflare]) . ');</script>
     ';
 }
 elseif($f === "proxy_save_routes"){
@@ -455,6 +464,7 @@ elseif($f === "whitelist_data"){
             'kind' => (string) $whitelist['kind'],
             'enabled' => $whitelist['enabled'],
             'state' => is_array($states) ? (string) ($states[$serverId]['state'] ?? "stopped") : "unknown",
+            'node' => (string) ($whitelist['node'] ?? ""),
             'players' => $whitelist['players']
         ];
     }
@@ -602,9 +612,10 @@ elseif($f === "list_status"){
     // The servers list asks for this every few seconds.
     $states = customAction("mcservers", "getManagerStates", [false]);
     $memory = customAction("mcservers", "memoryOverview", []);
-    $out = ['states' => [], 'memory' => is_array($memory) ? $memory : null];
+    $out = ['states' => [], 'nodes' => [], 'memory' => is_array($memory) ? $memory : null];
     foreach(is_array($states) ? $states : [] as $serverId => $info){
         $out['states'][(string) $serverId] = (string) ($info['state'] ?? "");
+        $out['nodes'][(string) $serverId] = (string) ($info['node'] ?? "");
     }
     echo json_encode($out);
 }
@@ -612,7 +623,7 @@ elseif($f === "manager_page_settings"){
     $settings = customAction("mcservers", "commonSettings", [$id]);
     $serverInfo = website_mcservers::serverInfo($id);
     if(!is_array($settings)){
-        echo '<div class="mcsPage"><h4>Settings</h4><div class="alert alert-danger">The settings couldn\'t be read. This page needs mcservers 1.30.0 or newer.</div></div>';
+        echo '<div class="mcsPage"><h4>Settings</h4><div class="alert alert-danger">The settings couldn\'t be read. This page needs mcservers 1.31.0 or newer.</div></div>';
         exit;
     }
     $settings['hasProperties'] = is_array($serverInfo) && ($serverInfo['spec']['hasPropertiesFile'] ?? false) === true;
@@ -641,6 +652,24 @@ elseif($f === "settings_save"){
     }
     $result = website_mcservers::manage($id, "setSettings", $data['changes']);
     echo json_encode(is_array($result) ? $result : ['success' => false, 'error' => "Failed to contact the server manager"]);
+}
+elseif($f === "nodes_list"){
+    $nodes = customAction("mcservers", "listNodes", []);
+    echo json_encode(is_array($nodes) ? ['success' => true, 'nodes' => $nodes] : ['success' => false, 'error' => "Failed to contact the server manager, or mcservers is older than 1.31.0"]);
+}
+elseif($f === "node_save"){
+    $data = json_decode((string) file_get_contents('php://input'), true);
+    if(!is_array($data)){
+        echo json_encode(['success' => false, 'error' => "Nothing was sent"]);
+        exit;
+    }
+    $result = customAction("mcservers", "saveNode", [(string) ($data['name'] ?? ""), (string) ($data['address'] ?? ""), (int) ($data['port'] ?? 0), (string) ($data['password'] ?? "")]);
+    echo json_encode(is_array($result) ? $result : ['success' => false, 'error' => "Failed to contact the server manager"]);
+}
+elseif($f === "node_remove"){
+    $data = json_decode((string) file_get_contents('php://input'), true);
+    $result = customAction("mcservers", "removeNode", [is_array($data) ? (string) ($data['name'] ?? "") : ""]);
+    echo json_encode(['success' => $result === true, 'error' => $result === true ? "" : "It couldn't be removed"]);
 }
 elseif($f === "restart_server"){
     // Restarts the server, players get a 10 second warning.
@@ -764,7 +793,7 @@ elseif($f === "manager_runtime_serverproperties_submit"){
     }
 
     // Only changes the properties from the form, anything else already in server.properties is kept.
-    if(runFunctionWithArgs("mcservers::editServerPropertiesFile", [$id, $changedProperties])){
+    if(customAction("mcservers", "editServerPropertiesFile", [$id, $changedProperties])){
         html::loadurl('/mcservers/manager/?setPage=runtime_serverproperties&applied=1&id=' . $id);
     }
     else{
@@ -846,6 +875,46 @@ elseif($f === "manager_page_update"){
     ';
 }
 elseif($f === "manager_page_actions"){
+    // Moving to another PC, when there are other PCs.
+    $pcs = customAction("mcservers", "listNodes", []);
+    $here = customAction("mcservers", "serverNode", [$id]);
+    $here = is_string($here) ? $here : "";
+    $states = customAction("mcservers", "getManagerStates", [false]);
+    $state = is_array($states) ? (string) ($states[$id]['state'] ?? "unknown") : "unknown";
+    $moves = customAction("mcservers", "moveStatus", [$id]);
+    $backups = customAction("mcservers", "backupOverview", [$id]);
+    $backupList = is_array($backups) ? $backups['backups'] : [];
+    $backupBytes = array_sum(array_column($backupList, 'size'));
+    $pcLabel = fn($name) => $name === "" ? "the main PC" : $name;
+    $moveCard = '';
+    if(is_array($pcs) && count($pcs) > 1){
+        $options = '';
+        foreach($pcs as $pc){
+            if((string) $pc['name'] === $here){
+                continue;
+            }
+            $options .= '<option value="' . esc((string) $pc['name']) . '"' . ($pc['reachable'] ? '' : ' disabled') . '>' . esc($pc['name'] === "" ? "The main PC (" . preg_replace('/^This PC \((.*)\)$/', '$1', (string) $pc['label']) . ")" : (string) $pc['name']) . ($pc['reachable'] ? '' : " (can't be reached)") . '</option>';
+        }
+        $latest = is_array($moves) && isset($moves[0]) ? $moves[0] : null;
+        // A finished move is shown for a while, so how it went can be seen after the page reloads.
+        if(is_array($latest) && $latest['done'] && time() - (int) $latest['finishedAt'] > 600){
+            $latest = null;
+        }
+        $moveCard = '
+            <div class="mcsCard" id="moveCard">
+                <h6 class="mb-1">Move to another PC</h6>
+                <div class="text-secondary small">The server is copied to the other PC, which runs it from then on, then it is deleted from ' . esc($pcLabel($here)) . '. Its ' . count($backupList) . ' backup' . (count($backupList) === 1 ? ' stays' : 's stay') . ' on ' . esc($pcLabel($here)) . ' and its new backups are made on the other PC. Its automatic backup schedule carries on where it left off, and proxies that send players to it are given its new address.</div>
+                <div class="d-flex gap-2 mt-3 align-items-center flex-wrap">
+                    <select id="moveTo" class="form-select form-select-sm" style="max-width:280px;">' . $options . '</select>
+                    <button id="moveButton" class="btn btn-sm btn-outline-light" onclick="moveServerAsk();"' . ($state === "stopped" ? '' : ' disabled') . '>Move server</button>
+                </div>
+                ' . ($state === "stopped" || $state === "moving" ? '' : '<div class="form-text">Stop the server to move it.</div>') . '
+                <div id="moveConfirm" class="alert alert-warning mt-3 mb-0" hidden></div>
+                <div id="moveProgress" class="mt-3" hidden></div>
+            </div>
+            <script>moveInit(' . jsString(['here' => $here, 'hereLabel' => $pcLabel($here), 'backups' => count($backupList), 'backupBytes' => $backupBytes, 'job' => $latest]) . ');</script>
+        ';
+    }
     echo '
         <div class="mcsPage">
             <h4>Actions</h4>
@@ -863,8 +932,17 @@ elseif($f === "manager_page_actions"){
                 </div>
                 <button onclick="window.location.href=\'/mcservers/api/?function=delete_server&id=' . $id . '\';" class="btn btn-outline-danger ms-auto">Delete server</button>
             </div>
+            ' . $moveCard . '
         </div>
     ';
+}
+elseif($f === "move_server"){
+    $result = customAction("mcservers", "moveServer", [$id, (string) ($_GET['to'] ?? "")]);
+    echo json_encode(is_array($result) ? $result : ['success' => false, 'error' => "Failed to contact the server manager, or mcservers is older than 1.33.0"]);
+}
+elseif($f === "move_status"){
+    $moves = customAction("mcservers", "moveStatus", [$id]);
+    echo json_encode(is_array($moves) ? ['success' => true, 'moves' => $moves] : ['success' => false, 'error' => "Failed to contact the server manager"]);
 }
 elseif($f === "modrinthContentSearch"){
     $serverInfo = website_mcservers::serverInfo($id);

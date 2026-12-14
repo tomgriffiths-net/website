@@ -87,7 +87,10 @@ function hideFileViewer(){
     //document.getElementById('fileViewerCover').style.display = "none";
     currentBase = false;
 }
-function showFileViewer(path){
+// The PC the file viewer is showing, "" for the one running the website's communicator.
+let fileViewerNode = "";
+function showFileViewer(path, node=""){
+    fileViewerNode = node;
     document.getElementById('fileViewer').style.display = "";
     //document.getElementById('fileViewerCover').style.display = "";
     fileViewerLoad(path);
@@ -101,7 +104,7 @@ function fileViewerLoad(path, log=true){
         lastPaths.push(document.getElementById("somewhereOnPlanetEarth").textContent);
     }
 
-    let url = "/api.php?function=filesList";
+    let url = "/api.php?function=filesList" + (fileViewerNode ? "&node=" + encodeURIComponent(fileViewerNode) : "");
     if(path){
         url += "&path=" + encodeURIComponent(path);
     }
@@ -113,7 +116,7 @@ function fileViewerLoad(path, log=true){
 }
 function saveFileTextarea(){
     let path = document.getElementById("somewhereOnPlanetEarth").textContent;
-    let url = "/api.php?function=filesListSave&file=" + encodeURIComponent(path);
+    let url = "/api.php?function=filesListSave&file=" + encodeURIComponent(path) + (fileViewerNode ? "&node=" + encodeURIComponent(fileViewerNode) : "");
     let data = document.getElementById("filesListFileContents").value;
 
     const xhttp = new XMLHttpRequest();

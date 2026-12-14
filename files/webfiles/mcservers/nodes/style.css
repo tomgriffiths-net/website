@@ -1,0 +1,10 @@
+#nodesPage{
+    max-width: 1200px;
+    margin: 15px;
+}
+.nodeCard{
+    background-color: #2b2d30;
+    border: 1px solid #3a3d41;
+    border-radius: 8px;
+    padding: 14px 16px;
+}

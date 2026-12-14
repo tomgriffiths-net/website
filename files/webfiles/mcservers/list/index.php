@@ -1,34 +1,49 @@
 <?php
 require '../../../localfiles/global.php';
 
-html::fullhead("mcservers","All Servers",'style.css');
+html::fullhead("mcservers","All Servers",'style.css?v=4');
 
-echo '<script src="script.v3.js"></script>';
+echo '<script src="script.v4.js"></script>';
 
 $serverStates = customAction("mcservers", "getManagerStates", [true]);
+$nodes = customAction("mcservers", "listNodes", []);
+if(!is_array($nodes)){
+    $nodes = [['name' => "", 'label' => "This PC", 'reachable' => true]];
+}
+$multiplePcs = count($nodes) > 1;
 
-echo '
-    <div id="serverListPage">
-        <div id="memoryOverview" class="listCard mb-3">
+echo '<div id="serverListPage">';
+
+if(!is_array($serverStates)){
+    echo '<div class="alert alert-danger">Failed to read the server information. Is the server manager running?</div></div>';
+    html::fullend();
+    exit;
+}
+
+// One section per PC: its memory and its servers.
+foreach($nodes as $pc){
+    $nodeName = (string) $pc['name'];
+    $servers = array_filter($serverStates, fn($info) => (string) ($info['node'] ?? "") === $nodeName);
+    echo '<section class="pcSection" data-node="' . esc($nodeName) . '">';
+    echo '
+        <div class="listCard memoryCard mb-3">
             <div class="d-flex justify-content-between align-items-baseline mb-2">
-                <strong>Memory</strong>
-                <span id="memoryTotalText" class="text-secondary small">Loading...</span>
+                <strong>' . ($multiplePcs ? '<i class="bi bi-pc-display me-1"></i>' . esc((string) $pc['label']) : 'Memory') . '</strong>
+                <span class="memoryTotalText text-secondary small">' . ($pc['reachable'] ? 'Loading...' : "Can't be reached") . '</span>
             </div>
-            <div class="memoryBar" id="memoryBar">
-                <div id="memoryServersPart" class="memoryServers"></div>
-                <div id="memoryOtherPart" class="memoryOther" title="Other programs"></div>
+            <div class="memoryBar">
+                <div class="memoryServersPart memoryServers"></div>
+                <div class="memoryOtherPart memoryOther" title="Other programs"></div>
             </div>
             <div class="memoryLegend small mt-2">
-                <span><i class="memoryDot memoryServers"></i>Minecraft servers <span id="memoryServersText" class="text-secondary"></span></span>
-                <span><i class="memoryDot memoryOther"></i>Other programs <span id="memoryOtherText" class="text-secondary"></span></span>
-                <span><i class="memoryDot memoryFree"></i>Free <span id="memoryFreeText" class="text-secondary"></span></span>
+                <span><i class="memoryDot memoryServers"></i>Minecraft servers <span class="memoryServersText text-secondary"></span></span>
+                <span><i class="memoryDot memoryOther"></i>Other programs <span class="memoryOtherText text-secondary"></span></span>
+                <span><i class="memoryDot memoryFree"></i>Free <span class="memoryFreeText text-secondary"></span></span>
             </div>
         </div>
-';
-
-if(is_array($serverStates)){
-    echo '<div id="serverGrid">';
-    foreach($serverStates as $id => $info){
+    ';
+    echo '<div class="serverGrid">';
+    foreach($servers as $id => $info){
         $id = (string) $id;
         $name = isset($info['name']) && $info['name'] !== "" ? (string) $info['name'] : "Server " . $id;
         $type = isset($info['type']) ? ucfirst((string) $info['type']) : "Unknown";
@@ -50,14 +65,12 @@ if(is_array($serverStates)){
         ';
     }
     echo '</div>';
-    if($serverStates === []){
-        echo '<p class="text-secondary">There are no servers yet. <a href="/mcservers/manager/create/">Create one</a>.</p>';
+    if($servers === []){
+        echo '<p class="text-secondary">' . ($nodeName === "" && !$multiplePcs ? 'There are no servers yet. <a href="/mcservers/manager/create/">Create one</a>.' : 'No servers on this PC.') . '</p>';
     }
-    echo '<script>listInit(' . jsString(array_map(fn($info) => (string) ($info['state'] ?? ""), $serverStates)) . ');</script>';
+    echo '</section>';
 }
-else{
-    echo '<div class="alert alert-danger">Failed to read the server information. Is the server manager running?</div>';
-}
+echo '<script>listInit(' . jsString(array_map(fn($info) => (string) ($info['state'] ?? ""), $serverStates)) . ');</script>';
 echo '</div>';
 
 html::fullend();

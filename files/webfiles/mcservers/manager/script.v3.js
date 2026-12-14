@@ -54,7 +54,8 @@ const homeStateLooks = {
     starting: {text: "Starting...", className: "btn-warning", busy: true},
     online: {text: "Stop Server", className: "btn-danger"},
     stopping: {text: "Stopping...", className: "btn-warning", busy: true},
-    backup: {text: "Backing up", className: "btn-info", busy: true}
+    backup: {text: "Backing up", className: "btn-info", busy: true},
+    moving: {text: "Moving to another PC", className: "btn-info", busy: true}
 };
 function formatMB(mb){
     return mb >= 1024 ? (mb / 1024).toFixed(1) + " GB" : Math.round(mb) + " MB";
@@ -78,7 +79,7 @@ function showServerStats(stats){
     if(!memoryUsageBar){
         return;
     }
-    let maxMem = serverInfo['run']['maxMem'] || 0;
+    let maxMem = serverInfo && serverInfo['run'] ? serverInfo['run']['maxMem'] || 0 : 0;
     let memory = stats['memory'] || 0;
     setUsageBar(memoryUsageBar, maxMem ? memory / maxMem * 100 : 0);
     document.getElementById('servermemorytext').textContent = formatMB(memory) + (maxMem ? " / " + formatMB(maxMem) : "");
@@ -369,7 +370,7 @@ const proxyFixLabels = {
     proxyForwardingMode: "Set it to modern",
     proxySecret: "Make one",
     proxyOnlineMode: "Turn it on",
-    proxyAddresses: "Update the ports",
+    proxyAddresses: "Update it",
     onlineMode: "Turn it off",
     serverIp: "Set it",
     installPcf: "Install it from Modrinth",
@@ -614,9 +615,12 @@ function saveProxyRoutes(){
             }
             showProxyMessage(result, saved.reloaded ? "Saved, the proxy is using the new routes." : "Saved, the proxy uses them when it next starts.", "success");
             for(let restartId of saved.restartNeeded || []){
-                let line = makeElement('div', 'mt-1', "Server " + restartId + " now only accepts players through the proxy, it needs a restart for that. ");
+                let line = makeElement('div', 'mt-1', "Server " + restartId + " now listens " + (proxyOnOtherPc(restartId) ? "on the network for the proxy" : "only for the proxy") + " (server-ip), it needs a restart for that. ");
                 line.appendChild(restartButton(restartId));
                 result.appendChild(line);
+            }
+            for(let warning of saved.warnings || []){
+                result.appendChild(makeElement('div', 'mt-1 text-warning', warning));
             }
             // Removed servers are no longer "other" servers.
             proxyData.others = proxyData.others.filter(other => keep.includes(other.name));
@@ -633,6 +637,14 @@ function saveProxyRoutes(){
         })
         .catch(error => showProxyMessage(result, "Failed to save: " + error, "danger"))
         .finally(() => button.disabled = false);
+}
+// Whether a server is on another PC than this proxy.
+function proxyOnOtherPc(id){
+    let server = proxyData.servers.find(server => server.ref === id);
+    return !!server && server.node !== proxyData.proxyNode;
+}
+function pcName(node){
+    return node === "" ? "the main PC" : node;
 }
 function restartButton(restartId){
     let button = makeElement('button', 'btn btn-sm btn-warning', "Restart " + (restartId === serverId ? "the proxy" : restartId) + " now");
@@ -677,7 +689,8 @@ function loadProxyChecks(){
             let ids = Object.keys(result.checks.servers);
             for(let id of ids){
                 let server = result.checks.servers[id];
-                holder.appendChild(renderCheckGroup("Server " + id + " - " + server.name + " (" + server.type + ", " + server.state + ")", server.checks, id, server.state, server.job));
+                let where = server.node !== undefined && server.node !== proxyData.proxyNode ? ", on " + pcName(server.node) : "";
+                holder.appendChild(renderCheckGroup("Server " + id + " - " + server.name + " (" + server.type + ", " + server.state + where + ")", server.checks, id, server.state, server.job));
             }
             if(ids.length === 0){
                 holder.appendChild(makeElement('p', 'text-secondary', "No routes use any of your mcservers servers yet."));
@@ -1375,4 +1388,125 @@ function saveSettings(){
             result.replaceChildren(makeElement('span', 'text-danger', "Failed to save: " + error));
         })
         .finally(() => button.disabled = false);
+}
+
+// Moving the server to another PC, on the Actions page.
+let moveData = null;
+const moveStateTexts = {
+    starting: "Getting ready",
+    listing: "Listing its files",
+    finishing: "Putting it in place",
+    cleaning: "Deleting it from where it was",
+    moved: "Giving its proxies its new address",
+    failing: "Something went wrong, putting it back"
+};
+function moveInit(data){
+    moveData = data;
+    if(data.job){
+        showMove(data.job);
+        if(!data.job.done){
+            setTimeout(pollMove, 1000);
+        }
+    }
+}
+function bytesText(bytes){
+    return bytes >= 1073741824 ? (bytes / 1073741824).toFixed(1) + " GB" : Math.round(bytes / 1048576) + " MB";
+}
+function moveServerAsk(){
+    let select = document.getElementById('moveTo');
+    let box = document.getElementById('moveConfirm');
+    if(!select.value && select.selectedIndex < 0){
+        return;
+    }
+    let label = select.options[select.selectedIndex].textContent;
+    box.replaceChildren();
+    box.appendChild(makeElement('div', 'mb-2', "Move server " + serverId + " to " + label + "? Once it is there it is deleted from " + moveData.hereLabel + ". " + (moveData.backups ? "Its " + moveData.backups + " backup" + (moveData.backups === 1 ? " stays" : "s stay") + " on " + moveData.hereLabel + ". " : "") + "It can't be started until it has moved."));
+    let go = makeElement('button', 'btn btn-sm btn-warning me-2', "Move it");
+    go.onclick = moveServerStart;
+    let cancel = makeElement('button', 'btn btn-sm btn-outline-secondary', "Cancel");
+    cancel.onclick = () => box.hidden = true;
+    box.appendChild(go);
+    box.appendChild(cancel);
+    box.hidden = false;
+}
+function moveServerStart(){
+    let to = document.getElementById('moveTo').value;
+    document.getElementById('moveConfirm').hidden = true;
+    document.getElementById('moveButton').disabled = true;
+    fetch('/mcservers/api/?function=move_server&id=' + serverId + '&to=' + encodeURIComponent(to))
+        .then(response => response.json())
+        .then(result => {
+            if(!result.success){
+                showMoveMessage(result.error, "danger");
+                document.getElementById('moveButton').disabled = false;
+                return;
+            }
+            setTimeout(pollMove, 500);
+        })
+        .catch(error => {
+            showMoveMessage("Couldn't start the move: " + error, "danger");
+            document.getElementById('moveButton').disabled = false;
+        });
+}
+function showMoveMessage(text, kind){
+    let holder = document.getElementById('moveProgress');
+    holder.replaceChildren(makeElement('div', 'text-' + kind, text));
+    holder.hidden = false;
+}
+function pollMove(){
+    if(!document.getElementById('moveProgress')){
+        return; // another page
+    }
+    fetch('/mcservers/api/?function=move_status&id=' + serverId)
+        .then(response => response.json())
+        .then(result => {
+            let job = result.success ? result.moves[0] : null;
+            if(!job){
+                setTimeout(pollMove, 2000);
+                return;
+            }
+            showMove(job);
+            if(!job.done){
+                setTimeout(pollMove, 1000);
+            }
+            else if(job.state === "done"){
+                // The page shows which PC the server is on, so it is loaded again.
+                setTimeout(() => window.location.href = "/mcservers/manager/?setPage=actions&id=" + serverId, 2500);
+            }
+        })
+        .catch(() => setTimeout(pollMove, 3000));
+}
+function showMove(job){
+    let holder = document.getElementById('moveProgress');
+    holder.replaceChildren();
+    holder.hidden = false;
+    let button = document.getElementById('moveButton');
+    if(button && !job.done){
+        button.disabled = true;
+    }
+    let text;
+    if(job.state === "copying"){
+        text = "Copying to " + job.toLabel + ": " + bytesText(job.doneBytes) + " of " + bytesText(job.totalBytes) + " (" + job.files + " files)";
+    }
+    else if(job.state === "done"){
+        text = "Moved from " + job.fromLabel + " to " + job.toLabel + ".";
+    }
+    else if(job.state === "failed"){
+        text = "Not moved to " + job.toLabel + ": " + job.error;
+    }
+    else{
+        text = moveStateTexts[job.state] || job.state;
+    }
+    holder.appendChild(makeElement('div', 'mb-2 ' + (job.state === "failed" ? "text-danger" : (job.state === "done" ? "text-success" : "")), text));
+    if(!job.done){
+        let bar = makeElement('div', 'progress');
+        bar.setAttribute('role', 'progressbar');
+        let fill = makeElement('div', 'progress-bar progress-bar-striped progress-bar-animated');
+        fill.style.width = job.percent + "%";
+        bar.appendChild(fill);
+        holder.appendChild(bar);
+    }
+    for(let warning of job.warnings || []){
+        holder.appendChild(makeElement('div', 'mt-1 small text-warning', warning));
+    }
 }

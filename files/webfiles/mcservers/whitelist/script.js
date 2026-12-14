@@ -23,7 +23,7 @@ function wlPost(fn, body){
     }).then(response => response.json());
 }
 function wlServerLabel(server){
-    return server.id + " - " + server.name + (server.kind === "globalwhitelist" ? " (proxy)" : "");
+    return server.id + " - " + server.name + (server.kind === "globalwhitelist" ? " (proxy)" : "") + (server.node ? " [" + server.node + "]" : "");
 }
 function loadWhitelists(){
     return fetch('/mcservers/api/?noid=true&function=whitelist_data')

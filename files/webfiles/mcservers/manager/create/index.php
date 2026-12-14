@@ -4,6 +4,9 @@ require '../../../../localfiles/global.php';
 html::fullhead("mcservers", "Create Server");
 
 $step = !isset($_GET['type']) ? 1 : (!isset($_GET['version']) ? 2 : (!isset($_GET['name']) ? 3 : 4));
+// The PC the server is made on, "" for the main one. Carried through every step.
+$node = preg_match('/^[a-z0-9_-]{0,32}$/', (string) ($_GET['node'] ?? "")) === 1 ? (string) ($_GET['node'] ?? "") : "";
+$nodeQuery = $node !== "" ? "&node=" . rawurlencode($node) : "";
 echo '
     <style>
         #createPage{max-width:640px; margin:24px auto; padding:0 12px;}
@@ -30,8 +33,17 @@ echo '
 
 if(!isset($_GET['type'])){
     $types = runFunctionWithArgs('mcservers::listKnownServerTypes');
+    $nodes = customAction("mcservers", "listNodes", []);
 
     if(is_array($types)){
+        if(is_array($nodes) && count($nodes) > 1){
+            echo '<label class="form-label" for="nodeSelect">PC</label><select id="nodeSelect" class="form-select mb-3">';
+            foreach($nodes as $pc){
+                echo '<option value="' . esc($pc['name']) . '"' . ($pc['reachable'] ? '' : ' disabled') . ($pc['name'] === $node ? ' selected' : '') . '>'
+                    . esc($pc['label'] . ($pc['reachable'] ? " (" . $pc['servers'] . " servers)" : " (can't be reached)")) . '</option>';
+            }
+            echo '</select>';
+        }
         echo '
             <label class="form-label" for="select">Server type</label>
             <select id="select" class="form-select">
@@ -44,7 +56,7 @@ if(!isset($_GET['type'])){
             </select>
             <div class="form-text">Vanilla is plain Minecraft. Paper and Purpur run plugins, Fabric, Forge and NeoForge run mods, and Velocity is a proxy that sends players to your other servers.</div>
 
-            <button class="btn btn-success mt-3" onclick="window.location.href=\'?type=\' + encodeURIComponent(document.getElementById(\'select\').value);">Next</button>
+            <button class="btn btn-success mt-3" onclick="window.location.href=\'?type=\' + encodeURIComponent(document.getElementById(\'select\').value) + (document.getElementById(\'nodeSelect\') && document.getElementById(\'nodeSelect\').value !== \'\' ? \'&node=\' + encodeURIComponent(document.getElementById(\'nodeSelect\').value) : \'\');">Next</button>
         ';
     }
     else{
@@ -78,7 +90,7 @@ elseif(!isset($_GET['version'])){
         </select>
 
         <div class="mt-3">
-            <a class="btn btn-outline-secondary" href="?">Back</a>
+            <a class="btn btn-outline-secondary" href="?' . esc(ltrim($nodeQuery, "&")) . '">Back</a>
             <button class="btn btn-success" onclick="submit();">Next</button>
         </div>
 
@@ -86,7 +98,7 @@ elseif(!isset($_GET['version'])){
             updateVersions(' . jsString($type) . ');
 
             function submit(){
-                window.location.href = "?type=" + encodeURIComponent(' . jsString($type) . ') + "&version=" + encodeURIComponent(document.getElementById("versions").value) + "&specialversion=" + encodeURIComponent(document.getElementById("specialversions").value);
+                window.location.href = "?type=" + encodeURIComponent(' . jsString($type) . ') + "&version=" + encodeURIComponent(document.getElementById("versions").value) + "&specialversion=" + encodeURIComponent(document.getElementById("specialversions").value) + ' . jsString($nodeQuery) . ';
             }
             function updateVersions(type){
                 let url = "/mcservers/api/?function=listVersions&noid=true&type=" + encodeURIComponent(type);
@@ -119,6 +131,7 @@ elseif(!isset($_GET['name'])){
             <input style="display:none;" type="text" name="type" value="' . esc($_GET['type']) . '">
             <input style="display:none;" type="text" name="version" value="' . esc($_GET['version']) . '">
             <input style="display:none;" type="text" name="specialversion" value="' . esc($_GET['specialversion'] ?? "") . '">
+            <input style="display:none;" type="text" name="node" value="' . esc($node) . '">
 
             <label class="form-label">Name</label>
             <input class="form-control" type="text" value="' . esc(ucfirst((string) $_GET['type']) . " Server " . date("Y-m-d")) . '" name="name">
@@ -162,7 +175,7 @@ elseif(!isset($_GET['name'])){
             </details>
 
             <div class="mt-3">
-                <a class="btn btn-outline-secondary" href="?type=' . esc(rawurlencode((string) $_GET['type'])) . '">Back</a>
+                <a class="btn btn-outline-secondary" href="?type=' . esc(rawurlencode((string) $_GET['type']) . $nodeQuery) . '">Back</a>
                 <button class="btn btn-success" type="submit">Create server</button>
             </div>
             </form>

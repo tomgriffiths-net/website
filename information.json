@@ -1,6 +1,6 @@
 {
     "id": "website",
-    "version": "2.7.0",
+    "version": "2.10.0",
     "author": "tom",
     "name": "Website",
     "dependencies": [
@@ -10,7 +10,7 @@
         },
         {
             "id": "communicator",
-            "min": "1.7.0"
+            "min": "1.10.1"
         },
         {
             "id": "communicator_client",
@@ -28,5 +28,5 @@
         "ubuntu"
     ],
     "architectures": [],
-    "description": "A website for managing PHP-CLI, hosted with apachemgr"
+    "description": "Updated for mcservers 1.33.0"
 }

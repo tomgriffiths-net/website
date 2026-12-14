@@ -9,10 +9,13 @@ if(!website_mcservers::validateId($id)){
     html::loadurl("/mcservers/list/");
 }
 
-html::fullhead("mcservers","Edit Server","style.css?v=3");
+html::fullhead("mcservers","Edit Server","style.css?v=4");
 
 $serverInfo = website_mcservers::serverInfo($id);
-$serverDir = str_replace("\\", "/", customAction("mcservers", "serverDir", [$id]));
+$serverDir = str_replace("\\", "/", (string) customAction("mcservers", "serverDir", [$id]));
+// Servers on another PC have their files there, the file viewer asks that PC.
+$serverNode = customAction("mcservers", "serverNode", [$id]);
+$serverNode = is_string($serverNode) ? $serverNode : "";
 
 ?>
 
@@ -20,6 +23,8 @@ $serverDir = str_replace("\\", "/", customAction("mcservers", "serverDir", [$id]
     <div id="sidebarHeader">
         <div id="sidebarServerName" class="text-truncate"><?php echo esc(is_array($serverInfo) && ($serverInfo['name'] ?? "") !== "" ? (string) $serverInfo['name'] : "Server " . $id); ?></div>
         <div class="small text-secondary text-truncate"><?php echo esc("Server " . $id . (is_array($serverInfo) ? " · " . ucfirst((string) ($serverInfo['version']['type'] ?? "")) . " " . ($serverInfo['version']['version'] ?? "") : "")); ?></div>
+        <?php if($serverNode !== ""){ echo '<div class="small text-secondary text-truncate"><i class="bi bi-pc-display"></i> On ' . esc($serverNode) . '</div>'; } ?>
+        <?php if(!is_array($serverInfo)){ echo '<div class="small text-danger">' . ($serverNode !== "" ? esc($serverNode) . " can't be reached" : "This server couldn't be read") . '</div>'; } ?>
     </div>
     <div data-page="home" onclick="setContentPage('home');">
         <img src="<?php echo $filesUrl; ?>/img/house.webp">
@@ -83,7 +88,7 @@ $serverDir = str_replace("\\", "/", customAction("mcservers", "serverDir", [$id]
         <img src="<?php echo $filesUrl; ?>/img/settings.svg">
         <a>Actions</a>
     </div>
-    <div data-page="files" onclick="<?php echo esc('showFileViewer(' . jsString($serverDir) . ');'); ?>">
+    <div data-page="files" onclick="<?php echo esc('showFileViewer(' . jsString($serverDir) . ', ' . jsString($serverNode) . ');'); ?>">
         <img src="<?php echo $filesUrl; ?>/img/folder.png">
         <a>Files</a>
     </div>
