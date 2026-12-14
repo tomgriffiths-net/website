@@ -1,6 +1,6 @@
 {
     "id": "website",
-    "version": "2.13.0",
+    "version": "2.13.1",
     "author": "tom",
     "name": "Website",
     "dependencies": [
@@ -28,5 +28,5 @@
         "ubuntu"
     ],
     "architectures": [],
-    "description": "Updated for mcservers 1.36.0"
+    "description": "Updated for mcservers 1.36.1"
 }

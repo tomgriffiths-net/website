@@ -884,6 +884,10 @@ function renderBackupSettings(){
         }
         holder.appendChild(oneDrive);
     }
+    else if(backupData.oneDriveBy){
+        // Shared with another PC that looks after OneDrive, which didn't fill in where the backups are.
+        holder.appendChild(makeElement('div', 'form-text mt-3', "This server's backups folder (" + backupData.backupsFolder + ") is in the OneDrive folder that " + backupData.oneDriveBy + " looks after. It shows and changes which backups are online-only once it is the main PC with mcservers 1.36.1 or newer and can be reached."));
+    }
     else if(backupData.windows){
         holder.appendChild(makeElement('div', 'form-text mt-3', "Backups can be kept online-only in OneDrive when the backups folder (" + backupData.backupsFolder + ") is inside a OneDrive folder."));
     }
