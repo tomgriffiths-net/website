@@ -6,7 +6,7 @@
     "dependencies": [
         {
             "id": "apachemgr",
-            "min": "1.7.0"
+            "min": "1.8.0"
         },
         {
             "id": "communicator",
