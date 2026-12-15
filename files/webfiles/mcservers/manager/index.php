@@ -108,7 +108,7 @@ $serverNode = is_string($serverNode) ? $serverNode : "";
 <div id="content">
 </div>
 
-<script src="script.v6.js"></script>
+<script src="script.v7.js"></script>
 
 <?php
 

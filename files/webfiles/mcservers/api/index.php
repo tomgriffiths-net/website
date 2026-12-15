@@ -1136,6 +1136,44 @@ elseif($f === "modrinthContentLoadResultVersions"){
         echo '<div class="text-secondary">No versions of this work with this server.</div>';
     }
 }
+elseif($f === "content_updates"){
+    // Which mods, plugins or datapacks have newer versions on Modrinth, see mcservers' contentUpdates().
+    $type = (string) ($_GET['type'] ?? "");
+    $result = customAction("mcservers", "contentUpdates", [$id, $type]);
+    $states = customAction("mcservers", "getManagerStates", [false]);
+    if(!is_array($result)){
+        $result = ['success' => false, 'error' => "Failed to contact the server manager, or mcservers is older than 1.40.0", 'files' => []];
+    }
+    $result['state'] = is_array($states) ? (string) ($states[$id]['state'] ?? "unknown") : "unknown";
+    echo json_encode($result);
+}
+elseif($f === "content_update" || $f === "content_link" || $f === "content_unlink"){
+    $data = json_decode((string) file_get_contents('php://input'), true);
+    $type = is_array($data) ? (string) ($data['type'] ?? "") : "";
+    if($f === "content_update"){
+        $files = is_array($data) && is_array($data['files'] ?? null) ? array_values(array_filter($data['files'], 'is_string')) : [];
+        $result = customAction("mcservers", "updateContent", [$id, $type, $files]);
+    }
+    elseif($f === "content_link"){
+        $result = customAction("mcservers", "linkContent", [$id, $type, (string) ($data['file'] ?? ""), (string) ($data['projectId'] ?? "")]);
+    }
+    else{
+        $result = customAction("mcservers", "unlinkContent", [$id, $type, (string) ($data['file'] ?? "")]);
+    }
+    echo json_encode(is_array($result) ? $result : ['success' => false, 'error' => "Failed to contact the server manager, or mcservers is older than 1.40.0"]);
+}
+elseif($f === "content_link_search"){
+    // Modrinth projects to link a file added by hand to.
+    $serverInfo = website_mcservers::serverInfo($id);
+    $type = (string) ($_GET['type'] ?? "");
+    if(!is_array($serverInfo) || !in_array($type, ["mod", "plugin", "datapack"], true)){
+        echo json_encode(['success' => false, 'error' => "Unknown server or type"]);
+        exit;
+    }
+    $loader = $type === "datapack" ? "datapack" : $serverInfo['version']['type'];
+    $results = runFunctionWithArgs("modrinth_api::search", [(string) ($_GET['query'] ?? ""), $loader, $serverInfo['version']['version'], $type, $type !== "datapack", 10]);
+    echo json_encode(is_array($results) && is_array($results['results'] ?? null) ? ['success' => true, 'results' => $results['results']] : ['success' => false, 'error' => "Modrinth couldn't be searched"]);
+}
 elseif($f === "modrinthContentApply"){
     $result = customAction("mcservers", "addModrinthContentToServer", [$id, $_GET['projectId'], $_GET['projectVersion'], $_GET['type']]);
     $label = ['mod' => "mods", 'plugin' => "plugins", 'datapack' => "datapacks", 'resourcepack' => "resourcepacks"][(string) ($_GET['type'] ?? "")] ?? null;
@@ -1201,26 +1239,36 @@ function timeAgo(string $date):string{
     return "today";
 }
 function contentPage(string $type, string $plural, string $singular, $contents):string{
+    // Mods, plugins and datapacks can be checked for updates on Modrinth (mcservers 1.40.0), resource packs are a link in server.properties.
+    $updatable = in_array($type, ["mod", "plugin", "datapack"], true);
     $html = '
         <div class="mcsPage">
-            <div class="d-flex align-items-center gap-2 mb-1">
+            <div class="d-flex align-items-center gap-2 mb-1 flex-wrap">
                 <h4 class="mb-0">' . $plural . '</h4>
-                <button class="btn btn-primary btn-sm ms-auto" onclick="setModrinthContentType(\'' . $type . '\'); setContentPage(\'' . strtolower($plural) . '_addnew\');"><i class="bi bi-plus-lg"></i> Add ' . strtolower($singular) . '</button>
+                <div class="ms-auto d-flex gap-2">
+                    ' . ($updatable ? '<button id="contentUpdateAll" class="btn btn-success btn-sm" hidden onclick="contentUpdateAll();"></button>
+                    <button id="contentCheckButton" class="btn btn-outline-light btn-sm" onclick="contentCheck();"><i class="bi bi-arrow-repeat"></i> Check for updates</button>' : '') . '
+                    <button class="btn btn-primary btn-sm" onclick="setModrinthContentType(\'' . $type . '\'); setContentPage(\'' . strtolower($plural) . '_addnew\');"><i class="bi bi-plus-lg"></i> Add ' . strtolower($singular) . '</button>
+                </div>
             </div>
     ';
     if(!is_array($contents)){
         return $html . '<div class="alert alert-danger">The ' . strtolower($plural) . ' couldn\'t be listed.</div></div>';
     }
-    $html .= '<p class="text-secondary">' . count($contents) . ' ' . strtolower(count($contents) === 1 ? $singular : $plural) . '. To remove one, delete its file in Files.</p>';
+    $html .= '<p class="text-secondary">' . count($contents) . ' ' . strtolower(count($contents) === 1 ? $singular : $plural) . '. To remove one, delete its file in Files.'
+        . ($updatable ? ' Check for updates also finds which of those added by hand are on Modrinth, others can be linked to their Modrinth project to be updated.' : '') . '</p>';
+    if($updatable){
+        $html .= '<div id="contentStatus" class="mb-2" hidden></div><div id="contentLinkPanel" class="mcsCard mb-3" hidden></div>';
+    }
     if($contents === []){
         return $html . '</div>';
     }
-    $html .= '<table class="table table-dark table-sm align-middle"><thead><tr><th>File</th><th>From</th></tr></thead><tbody>';
+    $html .= '<table class="table table-dark table-sm align-middle" id="contentTable"><thead><tr><th>File</th><th>From</th>' . ($updatable ? '<th>Version</th><th></th>' : '') . '</tr></thead><tbody>';
     foreach($contents as $fileName => $fileData){
         $projectId = is_array($fileData) && is_string($fileData['projectId'] ?? null) ? $fileData['projectId'] : null;
-        $html .= '<tr><td class="text-break">' . esc((string) $fileName) . '</td><td>'
+        $html .= '<tr data-file="' . esc((string) $fileName) . '"><td class="text-break">' . esc((string) $fileName) . '</td><td class="contentFrom">'
             . ($projectId !== null ? '<a class="link-light" target="_blank" rel="noopener" href="https://modrinth.com/project/' . esc(rawurlencode($projectId)) . '">Modrinth <i class="bi bi-box-arrow-up-right small"></i></a>' : '<span class="text-secondary">Added by hand</span>')
-            . '</td></tr>';
+            . '</td>' . ($updatable ? '<td class="contentVersion text-secondary small"></td><td class="contentAction text-end"></td>' : '') . '</tr>';
     }
-    return $html . '</tbody></table></div>';
+    return $html . '</tbody></table></div>' . ($updatable ? '<script>contentInit(' . jsString($type) . ');</script>' : '');
 }

@@ -1860,3 +1860,226 @@ function pollUpdate(opening){
         })
         .catch(() => setTimeout(pollUpdate, 3000));
 }
+
+// The Mods, Plugins and Datapacks pages: checking Modrinth for newer versions, updating, and linking files added by hand to their
+// Modrinth project (mcservers 1.40.0).
+let contentType = "mod";
+let contentLast = null;
+let contentAfterReload = null; // How an update went, shown once the page has been opened again.
+function contentInit(type){
+    contentType = type;
+    contentLast = null;
+    if(contentAfterReload){
+        let message = contentAfterReload;
+        contentAfterReload = null;
+        contentCheck(() => contentShowStatus(message.text, message.kind));
+    }
+}
+function contentRow(file){
+    return [...document.querySelectorAll('#contentTable tr[data-file]')].find(row => row.dataset.file === file) || null;
+}
+function contentShowStatus(text, kind){
+    let status = document.getElementById('contentStatus');
+    if(!status){
+        return;
+    }
+    status.className = 'mb-2 small ' + (kind ? 'text-' + kind : 'text-secondary');
+    status.textContent = text;
+    status.hidden = text === "";
+}
+function contentPost(action, body){
+    return fetch('/mcservers/api/?function=' + action + '&id=' + serverId, {method: 'POST', body: JSON.stringify(Object.assign({type: contentType}, body))})
+        .then(response => response.json());
+}
+function contentCheck(done){
+    let button = document.getElementById('contentCheckButton');
+    if(!button){
+        return;
+    }
+    button.disabled = true;
+    contentShowStatus("Checking Modrinth...", "");
+    fetch('/mcservers/api/?function=content_updates&id=' + serverId + '&type=' + encodeURIComponent(contentType))
+        .then(response => response.json())
+        .then(result => {
+            button.disabled = false;
+            if(!result.success){
+                contentShowStatus(result.error || "The check didn't work", "danger");
+                return;
+            }
+            contentLast = result;
+            contentShowChecked(result);
+            if(done){
+                done();
+            }
+        })
+        .catch(error => {
+            button.disabled = false;
+            contentShowStatus("Failed to contact the website: " + error, "danger");
+        });
+}
+function contentShowChecked(result){
+    let running = result.state !== "stopped";
+    let updates = [];
+    for(let [file, entry] of Object.entries(result.files)){
+        let row = contentRow(file);
+        if(!row){
+            continue;
+        }
+        let from = row.querySelector('.contentFrom');
+        let version = row.querySelector('.contentVersion');
+        let action = row.querySelector('.contentAction');
+        from.replaceChildren();
+        version.replaceChildren();
+        action.replaceChildren();
+        if(!entry.projectId){
+            from.appendChild(makeElement('span', 'text-secondary', "Not found on Modrinth"));
+            let link = makeElement('button', 'btn btn-sm btn-outline-light', "Link to Modrinth");
+            link.onclick = () => contentOpenLink(file);
+            action.appendChild(link);
+            continue;
+        }
+        let page = document.createElement('a');
+        page.className = 'link-light';
+        page.target = '_blank';
+        page.rel = 'noopener';
+        page.href = 'https://modrinth.com/project/' + encodeURIComponent(entry.projectId);
+        page.textContent = (entry.title || "Modrinth") + " ";
+        page.appendChild(makeElement('i', 'bi bi-box-arrow-up-right small', ""));
+        from.appendChild(page);
+        if(entry.linkedBy === "file"){
+            from.appendChild(makeElement('div', 'small text-secondary', "Found by its file"));
+        }
+        else if(entry.linkedBy === "search"){
+            // Linked by hand can be wrong, so it can be undone. A file found by its hash is that project.
+            from.appendChild(makeElement('div', 'small text-secondary', "Linked by hand · "));
+            let unlink = makeElement('button', 'btn btn-link btn-sm p-0 align-baseline link-secondary small', "Unlink");
+            unlink.onclick = () => contentUnlink(file, unlink);
+            from.lastChild.append(unlink);
+        }
+        let installed = entry.installed && entry.installed.number ? entry.installed.number : (entry.installed ? "" : "Version not known");
+        if(entry.update && entry.latest){
+            version.textContent = (installed ? installed + " → " : "") + entry.latest.number + (entry.latest.type !== "release" ? " (" + entry.latest.type + ")" : "");
+            version.className = 'contentVersion small text-warning';
+            let update = makeElement('button', 'btn btn-sm btn-success', "Update");
+            update.disabled = running;
+            update.title = running ? "Stop the server to update" : "";
+            update.onclick = () => contentUpdate([file]);
+            action.appendChild(update);
+            updates.push(file);
+        }
+        else if(entry.latest){
+            version.textContent = installed + " · up to date";
+            version.className = 'contentVersion small text-secondary';
+        }
+        else{
+            version.textContent = (installed ? installed + " · " : "") + "no version for this server on Modrinth";
+            version.className = 'contentVersion small text-secondary';
+        }
+    }
+    let all = document.getElementById('contentUpdateAll');
+    all.hidden = updates.length === 0;
+    all.disabled = running;
+    all.textContent = "Update all (" + updates.length + ")";
+    all.dataset.files = JSON.stringify(updates);
+    let notLinked = Object.values(result.files).filter(entry => !entry.projectId).length;
+    contentShowStatus((updates.length === 0 ? "Everything on Modrinth is up to date." : updates.length + (updates.length === 1 ? " update." : " updates.") + (running ? " Stop the server to update." : ""))
+        + (notLinked > 0 ? " " + notLinked + " " + (notLinked === 1 ? "file isn't" : "files aren't") + " linked to Modrinth." : ""), updates.length > 0 && running ? "warning" : "");
+}
+function contentUpdateAll(){
+    let all = document.getElementById('contentUpdateAll');
+    contentUpdate(JSON.parse(all.dataset.files || "[]"));
+}
+function contentUpdate(files){
+    if(files.length === 0){
+        return;
+    }
+    document.querySelectorAll('#contentTable .contentAction button, #contentUpdateAll, #contentCheckButton').forEach(button => button.disabled = true);
+    contentShowStatus("Updating " + (files.length === 1 ? files[0] : files.length + " files") + "...", "");
+    contentPost('content_update', {files: files})
+        .then(result => {
+            let lines = [];
+            for(let [file, done] of Object.entries(result.results || {})){
+                lines.push(done.success ? file + " → " + done.file + (done.added.length ? " (added " + done.added.join(", ") + ")" : "") : file + ": " + done.error);
+            }
+            // The page again, as file names change, then the check again (see contentInit()).
+            contentAfterReload = {text: result.success ? "Updated: " + lines.join(", ") : (result.error || "It didn't work") + (lines.length ? ": " + lines.join(", ") : ""), kind: result.success ? "success" : "danger"};
+            setContentPage(contentType === "mod" ? "mods" : contentType + "s");
+        })
+        .catch(error => contentShowStatus("Failed to contact the website: " + error, "danger"));
+}
+function contentUnlink(file, button){
+    button.disabled = true;
+    contentPost('content_unlink', {file: file}).then(() => contentCheck());
+}
+// Linking a file added by hand: a search of Modrinth, starting with the start of its file name.
+function contentOpenLink(file){
+    let panel = document.getElementById('contentLinkPanel');
+    panel.replaceChildren();
+    panel.hidden = false;
+    let title = makeElement('div', 'd-flex align-items-center gap-2 mb-2', "");
+    title.appendChild(makeElement('h6', 'mb-0 text-break', "Link " + file + " to Modrinth"));
+    let close = makeElement('button', 'btn btn-sm btn-outline-secondary ms-auto', "Cancel");
+    close.onclick = () => { panel.hidden = true; panel.replaceChildren(); };
+    title.appendChild(close);
+    let group = makeElement('div', 'input-group input-group-sm mb-2', "");
+    let input = document.createElement('input');
+    input.className = 'form-control';
+    input.id = 'contentLinkQuery';
+    input.value = file.replace(/\.(jar|zip)$/i, "").split("-")[0];
+    let search = makeElement('button', 'btn btn-outline-light', "Search");
+    group.append(input, search);
+    let results = makeElement('div', '', "");
+    results.id = 'contentLinkResults';
+    panel.append(title, makeElement('div', 'small text-secondary mb-2', "Pick the project this file is from. It is updated from that project from then on."), group, results);
+    search.onclick = () => contentLinkSearch(file);
+    input.onkeydown = event => { if(event.key === "Enter"){ contentLinkSearch(file); } };
+    panel.scrollIntoView({block: "nearest"});
+    contentLinkSearch(file);
+}
+function contentLinkSearch(file){
+    let results = document.getElementById('contentLinkResults');
+    results.replaceChildren(makeElement('div', 'small text-secondary', "Searching..."));
+    fetch('/mcservers/api/?function=content_link_search&id=' + serverId + '&type=' + encodeURIComponent(contentType) + '&query=' + encodeURIComponent(document.getElementById('contentLinkQuery').value))
+        .then(response => response.json())
+        .then(result => {
+            results.replaceChildren();
+            if(!result.success || result.results.length === 0){
+                results.appendChild(makeElement('div', 'small text-secondary', result.success ? "Nothing was found, try another search." : result.error));
+                return;
+            }
+            for(let project of result.results){
+                let row = makeElement('div', 'modrinthResult', "");
+                if(project.icon_url){
+                    let icon = document.createElement('img');
+                    icon.className = 'modrinthIcon';
+                    icon.src = project.icon_url;
+                    icon.alt = "";
+                    row.appendChild(icon);
+                }
+                let text = makeElement('div', 'modrinthText', "");
+                text.appendChild(makeElement('div', 'modrinthTitle text-truncate', project.title));
+                text.appendChild(makeElement('div', 'modrinthDescription', project.description || ""));
+                text.appendChild(makeElement('div', 'modrinthStats', "by " + project.author + " · " + Number(project.downloads).toLocaleString() + " downloads"));
+                let pick = makeElement('button', 'btn btn-sm btn-success modrinthAdd', "This one");
+                pick.onclick = () => {
+                    pick.disabled = true;
+                    pick.textContent = "Linking...";
+                    contentPost('content_link', {file: file, projectId: project.project_id}).then(linked => {
+                        if(!linked.success){
+                            pick.disabled = false;
+                            pick.textContent = "This one";
+                            results.prepend(makeElement('div', 'small text-danger mb-2', linked.error));
+                            return;
+                        }
+                        let panel = document.getElementById('contentLinkPanel');
+                        panel.hidden = true;
+                        panel.replaceChildren();
+                        contentCheck();
+                    });
+                };
+                row.append(text, pick);
+                results.appendChild(row);
+            }
+        })
+        .catch(error => results.replaceChildren(makeElement('div', 'small text-danger', "Failed to contact the website: " + error)));
+}
