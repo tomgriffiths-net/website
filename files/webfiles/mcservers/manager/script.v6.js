@@ -56,7 +56,8 @@ const homeStateLooks = {
     stopping: {text: "Stopping...", className: "btn-warning", busy: true},
     backup: {text: "Backing up", className: "btn-info", busy: true},
     moving: {text: "Moving to another PC", className: "btn-info", busy: true},
-    restoring: {text: "Restoring a backup", className: "btn-info", busy: true}
+    restoring: {text: "Restoring a backup", className: "btn-info", busy: true},
+    updating: {text: "Updating", className: "btn-info", busy: true}
 };
 function formatMB(mb){
     return mb >= 1024 ? (mb / 1024).toFixed(1) + " GB" : Math.round(mb) + " MB";
@@ -135,8 +136,8 @@ function showBackupStatus(job){
             cancelButton.style.display = job['phase'] === "waiting" ? "" : "none";
             return;
         }
-        if(job['kind'] === "restore"){
-            status.textContent = restorePhaseText(job);
+        if(job['kind'] === "restore" || job['kind'] === "update"){
+            status.textContent = job['kind'] === "restore" ? restorePhaseText(job) : updatePhaseText(job);
             cancelButton.style.display = (job['phase'] === "waiting" || job['phase'] === "queued") ? "" : "none";
             return;
         }
@@ -341,7 +342,7 @@ function modrinthContentApply(projectId, projectVersion){
     }, 500);
 }
 
-function updateVersions(type, min=null, includeMin=false){
+function updateVersions(type, min=null, includeMin=false, select=null){
     let url = "/mcservers/api/?function=listVersions&noid=true&type=" + encodeURIComponent(type);
 
     const channels = document.getElementById("channels");
@@ -351,6 +352,9 @@ function updateVersions(type, min=null, includeMin=false){
 
     if(min){
         url += "&min=" + encodeURIComponent(min) + (includeMin ? "&includemin=1" : "");
+    }
+    if(select){
+        url += "&select=" + encodeURIComponent(select);
     }
 
     ajax(url, "versions");
@@ -366,9 +370,15 @@ function updateSpecialVersions(type){
     if(channels){
         url += "&channel=" + encodeURIComponent(channels.value);
     }
+    // The update page: the server's own version only lists its build and newer ones, as versions older than its own aren't listed either.
+    if(updateCurrent && document.getElementById("updateButton")){
+        url += "&minbuildversion=" + encodeURIComponent(updateCurrent.version) + "&minbuild=" + encodeURIComponent(updateCurrent.build);
+    }
 
     ajax(url, "specialversions");
 }
+// The server's version and build, set by the update page.
+let updateCurrent = null;
 // Proxy page (Velocity servers)
 
 let proxyData = null;
@@ -1708,4 +1718,145 @@ function pollRestore(opening){
             }
         })
         .catch(() => setTimeout(pollRestore, 3000));
+}
+
+// Updating the server, on the Update page. Forge and NeoForge, and any update with a backup first, are done by the server manager
+// in the background (stopping the server for it if it is running), others are updated straight away.
+let updateRunning = false;
+let updatePollTimer = null;
+function updatePhaseText(job){
+    let name = job['name'];
+    switch(job['phase']){
+        case "waiting": return "Updating to " + name + " in " + job['secondsLeft'] + "s";
+        case "queued": return job['waitingForAnotherBackup'] ? "Updating to " + name + " is waiting for another server's backup to finish" : "Updating to " + name + " is starting";
+        case "stopping": return "Stopping the server to update it to " + name;
+        case "backup": return "Backing up the server as it is now (" + job['beforeName'] + "), before updating to " + name;
+        case "updating": return "Installing " + name + ", this can take a few minutes";
+        default: return "Updating to " + name;
+    }
+}
+function startUpdate(inBackground){
+    let version = document.getElementById('versions').value;
+    let build = document.getElementById('specialversions').value;
+    let backupFirst = document.getElementById('updateBackupFirst').checked;
+    if(version === ""){
+        showUpdateText("Pick a version to update to", "danger");
+        return;
+    }
+    if(!inBackground && !backupFirst){
+        // Only a jar to download, which takes a few seconds.
+        if(build === "" && document.getElementById('specialversions').options.length > 0){
+            showUpdateText("Pick a build to update to", "danger");
+            return;
+        }
+        setUpdateRunning(true);
+        showUpdateText("Updating...", "");
+        ajax('/mcservers/api/?function=updateServer&id=' + serverId + '&version=' + encodeURIComponent(version) + '&specialversion=' + encodeURIComponent(build), 'content');
+        return;
+    }
+    setUpdateRunning(true);
+    showUpdateText("Starting...", "");
+    fetch('/mcservers/api/?function=update_queue&id=' + serverId, {method: "POST", body: JSON.stringify({version: version, specialVersion: build, backupFirst: backupFirst})})
+        .then(response => response.json())
+        .then(result => {
+            if(!result.success){
+                setUpdateRunning(false);
+                showUpdateText(result.error, "danger");
+                return;
+            }
+            setTimeout(pollUpdate, 500);
+        })
+        .catch(error => {
+            setUpdateRunning(false);
+            showUpdateText("Couldn't start the update: " + error, "danger");
+        });
+}
+function showUpdateText(text, kind, extra){
+    let holder = document.getElementById('updateStatus');
+    if(!holder){
+        return;
+    }
+    holder.replaceChildren(makeElement('div', kind ? 'text-' + kind : '', text));
+    for(let line of extra || []){
+        holder.appendChild(makeElement('div', 'small text-warning mt-1', line));
+    }
+    holder.hidden = false;
+}
+function setUpdateRunning(running){
+    updateRunning = running;
+    let button = document.getElementById('updateButton');
+    if(button){
+        button.disabled = running;
+        button.textContent = running ? "Updating..." : "Update";
+    }
+}
+// Shows how an update is going until it has finished, then opens the page again to show the server's new version.
+// On opening the page, it shows one that is going on, or how the last one went if it finished in the last 10 minutes.
+function pollUpdate(opening){
+    if(!document.getElementById('updateStatus')){
+        return; // another page
+    }
+    fetch('/mcservers/api/?function=backup_status&id=' + serverId)
+        .then(response => response.json())
+        .then(result => {
+            if(!result.success){
+                if(!opening){
+                    setTimeout(pollUpdate, 3000);
+                }
+                return;
+            }
+            let job = result.job;
+            if(job && job.kind === "update"){
+                setUpdateRunning(true);
+                showUpdateText(updatePhaseText(job), "");
+                setTimeout(pollUpdate, 1500);
+                return;
+            }
+            if(job && opening){
+                // A backup, restart or restore: the update button works again once it has finished, or one that hasn't started can be cancelled.
+                setUpdateRunning(true);
+                let what = job.kind === "backup" ? (job.auto ? "An automatic backup" : "A backup") : (job.kind === "restart" ? "A restart" : "A restore");
+                let when = job.phase === "waiting" ? " is waiting to start, in " + (job.secondsLeft >= 60 ? Math.floor(job.secondsLeft / 60) + "m " : "") + (job.secondsLeft % 60) + "s"
+                    : (job.phase === "queued" ? " is about to start" : " is in progress");
+                showUpdateText(what + when + ". The server can be updated once it has finished.", "warning");
+                if(job.phase === "waiting" || job.phase === "queued"){
+                    let cancel = makeElement('button', 'btn btn-sm btn-outline-secondary mt-2', "Cancel the " + job.kind);
+                    cancel.onclick = () => {
+                        cancel.disabled = true;
+                        apiAction('/mcservers/api/?function=cancel_backup&id=' + serverId, error => {
+                            if(error){
+                                cancel.disabled = false;
+                                showUpdateText(error, "danger");
+                                return;
+                            }
+                            clearTimeout(updatePollTimer);
+                            pollUpdate(true);
+                        });
+                    };
+                    document.getElementById('updateStatus').appendChild(cancel);
+                }
+                clearTimeout(updatePollTimer);
+                updatePollTimer = setTimeout(() => pollUpdate(true), 3000);
+                return;
+            }
+            setUpdateRunning(false);
+            let last = result.lastResult;
+            if(!opening && last && last.kind === "update" && last.success){
+                // The page again, to show the new version (and the versions newer than it).
+                window.location.href = "/mcservers/manager/?setPage=update&id=" + serverId;
+                return;
+            }
+            if(last && last.kind === "update" && (!opening || Date.now() / 1000 - last.time < 600)){
+                if(last.success){
+                    showUpdateText("Updated to " + last.name + "." + (last.beforeName ? " The server as it was is backup " + last.beforeName + "." : ""), "success", last.warnings);
+                }
+                else{
+                    showUpdateText("The server wasn't updated to " + last.name + ": " + last.error, "danger", last.warnings);
+                }
+            }
+            else if(opening){
+                document.getElementById('updateStatus').hidden = true;
+            }
+        })
+        .catch(() => setTimeout(pollUpdate, 3000));
 }

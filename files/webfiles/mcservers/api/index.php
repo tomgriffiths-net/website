@@ -48,8 +48,10 @@ if($f === "listVersions"){
         echo '<script>document.getElementById("specialversions").replaceChildren();</script>';
         exit;
     }
+    // The update page of a modded server starts on its own version, as mods are made for one Minecraft version.
+    $select = isset($_GET['select']) ? (string) $_GET['select'] : null;
     foreach($versions as $version){
-        echo '<option value="' . esc($version) . '">' . esc($version) . '</option>';
+        echo '<option value="' . esc($version) . '"' . ((string) $version === $select ? ' selected' : '') . '>' . esc($version) . '</option>';
     }
 
     echo '<script>updateSpecialVersions(' . jsString($_GET['type']) . ');</script>';
@@ -68,9 +70,18 @@ elseif($f === "listSpecialVersions"){
     }
 
     $versions = customAction("mcservers", "listSpecialVersions", [$_GET['type'], $_GET['version'], $_GET['channel']]);
-    
+    // The build the type recommends, such as Forge's, is labelled and picked (mcservers 1.39.0).
+    $recommended = customAction("mcservers", "recommendedSpecialVersion", [$_GET['type'], $_GET['version']]);
+    $recommended = is_string($recommended) || is_int($recommended) ? (string) $recommended : null;
+
+    // On the update page: the server's own Minecraft version lists only its build and newer ones.
+    $minBuild = isset($_GET['minbuild'], $_GET['minbuildversion']) && (string) $_GET['minbuildversion'] === (string) $_GET['version'] && (string) $_GET['minbuild'] !== "" ? (string) $_GET['minbuild'] : null;
     foreach(is_array($versions) ? $versions : [] as $version){
-        echo '<option value="' . esc($version) . '">' . esc($version) . '</option>';
+        if($minBuild !== null && version_compare((string) $version, $minBuild, '<')){
+            continue;
+        }
+        $isRecommended = $recommended !== null && (string) $version === $recommended;
+        echo '<option value="' . esc($version) . '"' . ($isRecommended ? ' selected' : '') . '>' . esc($version) . ($isRecommended ? ' (recommended)' : '') . '</option>';
     }
 }
 elseif($f === "start_server"){
@@ -154,11 +165,16 @@ elseif($f === "serverInfo"){
 }
 elseif($f === "delete_server"){
 
+    $deleteError = null;
     if(isset($_GET["confirm"])){
-        customAction("mcservers", "deleteServer", [$id]);
-        header("Location: /mcservers/list/");
+        $result = customAction("mcservers", "deleteServerResult", [$id]);
+        if(is_array($result) && ($result['success'] ?? false) === true){
+            header("Location: /mcservers/list/");
+            exit;
+        }
+        $deleteError = is_array($result) ? (string) ($result['error'] ?? "") : "Failed to contact the server manager, or mcservers is older than 1.39.0";
     }
-    else{
+    if($deleteError !== null || !isset($_GET["confirm"])){
         html::head();
         html::top("mcservers","Delete server");
         $serverInfo = website_mcservers::serverInfo($id);
@@ -169,8 +185,9 @@ elseif($f === "delete_server"){
                     <div class="card-body">
                         <h4 class="card-title">Delete ' . esc($name) . '?</h4>
                         <p class="text-secondary">Server ' . $id . ' and its worlds will be deleted, this can\'t be undone. Its backups are kept.</p>
+                        ' . ($deleteError !== null ? '<div class="alert alert-danger">It couldn\'t be deleted: ' . esc($deleteError !== "" ? $deleteError : "unknown error") . '</div>' : '') . '
                         <div id="loaddiv" class="mb-2"></div>
-                        <a class="btn btn-danger" href="/mcservers/api/?function=delete_server&id=' . $id . '&confirm=1" onclick="document.getElementById(\'loaddiv\').textContent = \'Deleting the server...\';">Delete server ' . $id . '</a>
+                        <a class="btn btn-danger" href="/mcservers/api/?function=delete_server&id=' . $id . '&confirm=1" onclick="document.getElementById(\'loaddiv\').textContent = \'Deleting the server...\';">' . ($deleteError !== null ? 'Try again' : 'Delete server ' . $id) . '</a>
                         <a class="btn btn-outline-light ms-1" href="/mcservers/manager/?setPage=actions&id=' . $id . '">Cancel</a>
                     </div>
                 </div>
@@ -216,10 +233,10 @@ elseif($f === "createServer"){
     // The main PC picks an id no PC uses, and makes the server on the PC chosen.
     $node = is_string($data['node'] ?? null) && preg_match('/^[a-z0-9_-]{0,32}$/', $data['node']) === 1 ? $data['node'] : "";
     $server = customAction("mcservers", "createServerOn", [$node, $version, $serverData]);
-    if($server){
+    if(is_string($server) && website_mcservers::validateId($server)){
+        // Forge and NeoForge are made in the background, the create page shows how it is going (or goes to the server once it's made).
         echo '
-            <p>Created!</p>
-            <script>window.location.href= "/mcservers/manager/?setPage=home&id=' . $server . '";</script>
+            <script>window.location.href = "/mcservers/manager/create/?creating=' . $server . '";</script>
         ';
     }
     else{
@@ -362,7 +379,7 @@ elseif($f === "manager_page_proxy"){
         if($serverId !== $id && ($info['type'] ?? "") !== "velocity"){
             $where = $node === $proxyNode ? "" : ", on " . ($node === "" ? "the main PC" : $node);
             $otherPcs = $otherPcs || $where !== "";
-            $servers[] = ['ref' => $serverId, 'node' => $node, 'label' => $serverId . " - " . ($info['name'] ?? "Server " . $serverId) . " (" . ucfirst((string) ($info['type'] ?? "unknown")) . $where . ")"];
+            $servers[] = ['ref' => $serverId, 'node' => $node, 'label' => $serverId . " - " . ($info['name'] ?? "Server " . $serverId) . " (" . serverTypeName((string) ($info['type'] ?? "unknown")) . $where . ")"];
         }
     }
     foreach($routes['servers'] as $name => $address){
@@ -580,6 +597,40 @@ elseif($f === "restore_backup"){
     }
     $result = website_mcservers::manage($id, "queueRestore", ['backup' => $data['backup'], 'backupFirst' => ($data['backupFirst'] ?? true) !== false, 'keepBackup' => ($data['keepBackup'] ?? true) !== false]);
     echo json_encode(is_array($result) ? $result : ['success' => false, 'error' => "Failed to contact the server manager, or mcservers is older than 1.34.0"]);
+}
+elseif($f === "retired_servers"){
+    $list = customAction("mcservers", "listRetiredServers", []);
+    echo json_encode(is_array($list) ? ['success' => true, 'servers' => $list] : ['success' => false, 'error' => "Failed to contact the server manager, or mcservers is older than 1.39.0"]);
+}
+elseif($f === "retired_delete_backups" || $f === "retired_free"){
+    // A deleted server's id: deleting its backups, or letting a new server have the id again (refused while it has backups).
+    $data = json_decode((string) file_get_contents('php://input'), true);
+    $retiredId = is_array($data) && is_string($data['id'] ?? null) && website_mcservers::validateId($data['id']) ? $data['id'] : null;
+    if($retiredId === null){
+        echo json_encode(['success' => false, 'error' => "Invalid server id"]);
+        exit;
+    }
+    $result = customAction("mcservers", $f === "retired_free" ? "freeRetiredId" : "deleteRetiredBackups", [$retiredId]);
+    echo json_encode(is_array($result) ? $result : ['success' => false, 'error' => "Failed to contact the server manager"]);
+}
+elseif($f === "creation_status"){
+    // How making a server in the background is going, see the create page.
+    $status = customAction("mcservers", "creationStatus", [$id]);
+    echo json_encode(is_array($status) ? $status : ['status' => "unknown", 'error' => "Failed to contact the server manager, or mcservers is older than 1.39.0"]);
+}
+elseif($f === "update_queue"){
+    // Updates the server in the background, see the queueUpdate action of mcservers 1.38.0.
+    $data = json_decode((string) file_get_contents('php://input'), true);
+    if(!is_array($data) || !is_string($data['version'] ?? null) || $data['version'] === ""){
+        echo json_encode(['success' => false, 'error' => "Pick a version to update to"]);
+        exit;
+    }
+    $extra = ['version' => $data['version'], 'backupFirst' => ($data['backupFirst'] ?? true) !== false];
+    if(is_string($data['specialVersion'] ?? null) && $data['specialVersion'] !== ""){
+        $extra['specialVersion'] = $data['specialVersion'];
+    }
+    $result = website_mcservers::manage($id, "queueUpdate", $extra);
+    echo json_encode(is_array($result) ? $result : ['success' => false, 'error' => "Failed to contact the server manager, or mcservers is older than 1.38.0"]);
 }
 elseif($f === "backup_status"){
     // How a backup, restart or restore of the server is going, with its backups for showing them again once a restore has finished.
@@ -870,24 +921,24 @@ elseif($f === "manager_page_update"){
         exit;
     }
 
-    if(is_string($serverInfo['setup']['installerFunction'] ?? null)){
-        echo '<div class="mcsPage"><h4>Update</h4><div class="alert alert-secondary">Servers made with an installer (such as Forge) can\'t be updated here yet.</div></div>';
-        exit;
-    }
-
-    $current = ucfirst((string) $serverInfo['version']['type']) . " " . $serverInfo['version']['version'] . (isset($serverInfo['version']['specialVersion']) && $serverInfo['version']['specialVersion'] !== "" && $serverInfo['version']['specialVersion'] !== null ? " (" . $serverInfo['version']['specialVersion'] . ")" : "");
+    $type = (string) $serverInfo['version']['type'];
+    // Forge and NeoForge are made with an installer, which takes minutes, so they are always updated in the background.
+    $installer = is_string($serverInfo['setup']['installerFunction'] ?? null);
+    $mods = ($serverInfo['abilities']['mods'] ?? false) === true;
+    $current = serverTypeName($type) . " " . $serverInfo['version']['version'] . (isset($serverInfo['version']['specialVersion']) && $serverInfo['version']['specialVersion'] !== "" && $serverInfo['version']['specialVersion'] !== null ? " (" . $serverInfo['version']['specialVersion'] . ")" : "");
     echo '
         <div class="mcsPage">
             <h4>Update</h4>
-            <p class="text-secondary">This server is ' . esc($current) . '. Back it up before updating to a newer Minecraft version, worlds can\'t be moved back to an older one.</p>
+            <p class="text-secondary">This server is ' . esc($current) . '.</p>
+            ' . ($mods ? '<div class="alert alert-warning">Mods aren\'t updated with the server. Before updating to another Minecraft version, check each mod has a version for it: a mod made for another version can stop the server starting.</div>' : '') . '
             <div class="mcsCard mcsForm">
     ';
 
-    $channels = customAction("mcservers", "listChannels", [$serverInfo['version']['type']]);
+    $channels = customAction("mcservers", "listChannels", [$type]);
     if(is_array($channels) && !empty($channels)){
         echo '
             <label class="form-label" for="channels">Update channel</label>
-            <select id="channels" class="form-select mb-3" onchange="' . esc('updateVersions(' . jsString($serverInfo['version']['type']) . ',' . jsString($serverInfo['version']['version']) . ', true);') . '">
+            <select id="channels" class="form-select mb-3" onchange="' . esc('updateVersions(' . jsString($type) . ',' . jsString($serverInfo['version']['version']) . ', true' . ($mods ? ', ' . jsString($serverInfo['version']['version']) : '') . ');') . '">
                 ';
                 foreach($channels as $channel){
                     $name = ucfirst($channel);
@@ -900,15 +951,25 @@ elseif($f === "manager_page_update"){
 
     echo '
                 <label class="form-label" for="versions">Version</label>
-                <select id="versions" class="form-select mb-3" onchange="' . esc('updateSpecialVersions(' . jsString($serverInfo['version']['type']) . ');') . '">
+                <select id="versions" class="form-select mb-3" onchange="' . esc('updateSpecialVersions(' . jsString($type) . ');') . '">
                 </select>
 
                 <label class="form-label" for="specialversions">Build</label>
                 <select id="specialversions" class="form-select mb-3">
                 </select>
-                <script>updateVersions(' . jsString($serverInfo['version']['type']) . ',' . jsString($serverInfo['version']['version']) . ', true);</script>
 
-                <button class="btn btn-success" onclick="this.disabled = true; this.textContent = \'Updating...\'; ajax(\'/mcservers/api/?function=updateServer&id=' . $id . '&version=\' + encodeURIComponent(document.getElementById(\'versions\').value) + \'&specialversion=\' + encodeURIComponent(document.getElementById(\'specialversions\').value),\'content\');">Update</button>
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" role="switch" id="updateBackupFirst" checked>
+                    <label class="form-check-label" for="updateBackupFirst">Back up the server first, as a backup by hand</label>
+                </div>
+                <div class="form-text mb-3">' . ($installer
+                    ? 'Installing ' . esc(serverTypeName($type)) . ' takes a few minutes. If the server is running, players are warned, it is stopped for the update and started again afterwards.'
+                    : 'With a backup, a running server is stopped for it (players are warned) and started again afterwards. Without one, the server is updated straight away and runs the new version the next time it starts.') . '
+                    Worlds opened in a newer Minecraft version can\'t be opened in an older one, a backup is the way back.</div>
+
+                <button id="updateButton" class="btn btn-success" onclick="' . esc('startUpdate(' . ($installer ? 'true' : 'false') . ');') . '">Update</button>
+                <div id="updateStatus" class="mt-3" hidden></div>
+                <script>updateCurrent = {version: ' . jsString((string) $serverInfo['version']['version']) . ', build: ' . jsString((string) ($serverInfo['version']['specialVersion'] ?? "")) . '}; updateVersions(' . jsString($type) . ',' . jsString($serverInfo['version']['version']) . ', true' . ($mods ? ', ' . jsString($serverInfo['version']['version']) : '') . '); pollUpdate(true);</script>
             </div>
         </div>
     ';

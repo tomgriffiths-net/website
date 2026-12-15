@@ -3,7 +3,8 @@ require '../../../../localfiles/global.php';
 
 html::fullhead("mcservers", "Create Server");
 
-$step = !isset($_GET['type']) ? 1 : (!isset($_GET['version']) ? 2 : (!isset($_GET['name']) ? 3 : 4));
+$creating = isset($_GET['creating']) && website_mcservers::validateId((string) $_GET['creating']) ? (string) $_GET['creating'] : null;
+$step = $creating !== null ? 4 : (!isset($_GET['type']) ? 1 : (!isset($_GET['version']) ? 2 : (!isset($_GET['name']) ? 3 : 4)));
 // The PC the server is made on, "" for the main one. Carried through every step.
 $node = preg_match('/^[a-z0-9_-]{0,32}$/', (string) ($_GET['node'] ?? "")) === 1 ? (string) ($_GET['node'] ?? "") : "";
 $nodeQuery = $node !== "" ? "&node=" . rawurlencode($node) : "";
@@ -31,7 +32,52 @@ echo '
         <div class="createCard">
 ';
 
-if(!isset($_GET['type'])){
+if($creating !== null){
+    // A server being made in the background (Forge and NeoForge, whose installer takes minutes): how it is going, then the server.
+    echo '
+        <div id="creatingStatus"><div class="spinner-border spinner-border-sm text-secondary"></div></div>
+        <div id="creatingNote" class="form-text mt-3" hidden>You can leave this page, the server is listed as Installing until it is ready.</div>
+        <div id="creatingBack" class="mt-3" hidden><a class="btn btn-outline-secondary" href="/mcservers/manager/create/">Start again</a></div>
+        <script>
+            const creatingId = ' . jsString($creating) . ';
+            function showCreating(){
+                fetch("/mcservers/api/?function=creation_status&id=" + creatingId)
+                    .then(response => response.json())
+                    .then(status => {
+                        const holder = document.getElementById("creatingStatus");
+                        const what = [status.type === "neoforge" ? "NeoForge" : status.type.charAt(0).toUpperCase() + status.type.slice(1), status.version, status.specialVersion ? "(" + status.specialVersion + ")" : ""].join(" ").trim();
+                        if(status.status === "done"){
+                            holder.textContent = "Made, opening the server...";
+                            window.location.href = "/mcservers/manager/?setPage=home&id=" + creatingId;
+                            return;
+                        }
+                        if(status.status === "creating"){
+                            const seconds = status.startedAt ? Math.max(0, Math.round(Date.now() / 1000 - status.startedAt)) : 0;
+                            holder.replaceChildren(document.createElement("div"), document.createElement("div"));
+                            const spinner = document.createElement("span");
+                            spinner.className = "spinner-border spinner-border-sm text-secondary me-2";
+                            holder.children[0].append(spinner, "Installing " + what + (status.name ? " for " + status.name : "") + ", this can take a few minutes");
+                            holder.children[1].className = "small text-secondary mt-1";
+                            holder.children[1].textContent = "Server " + creatingId + ", " + Math.floor(seconds / 60) + "m " + (seconds % 60) + "s so far";
+                            document.getElementById("creatingNote").hidden = false;
+                            setTimeout(showCreating, 2000);
+                            return;
+                        }
+                        document.getElementById("creatingNote").hidden = true;
+                        document.getElementById("creatingBack").hidden = false;
+                        holder.replaceChildren(document.createElement("div"));
+                        holder.children[0].className = "text-danger";
+                        holder.children[0].textContent = status.status === "failed"
+                            ? "The server couldn\'t be made" + (what ? " (" + what + ")" : "") + ": " + (status.error || "unknown error")
+                            : (status.error || "There is no server " + creatingId + " being made");
+                    })
+                    .catch(() => setTimeout(showCreating, 3000));
+            }
+            showCreating();
+        </script>
+    ';
+}
+elseif(!isset($_GET['type'])){
     $types = runFunctionWithArgs('mcservers::listKnownServerTypes');
     $nodes = customAction("mcservers", "listNodes", []);
 
@@ -49,7 +95,7 @@ if(!isset($_GET['type'])){
             <select id="select" class="form-select">
                 ';
                 foreach($types as $type){
-                    $name = ucfirst($type);
+                    $name = serverTypeName($type);
                     echo '<option value="' . esc($type) . '">' . esc($name) . '</option>';
                 }
                 echo '
@@ -134,7 +180,7 @@ elseif(!isset($_GET['name'])){
             <input style="display:none;" type="text" name="node" value="' . esc($node) . '">
 
             <label class="form-label">Name</label>
-            <input class="form-control" type="text" value="' . esc(ucfirst((string) $_GET['type']) . " Server " . date("Y-m-d")) . '" name="name">
+            <input class="form-control" type="text" value="' . esc(serverTypeName((string) $_GET['type']) . " Server " . date("Y-m-d")) . '" name="name">
 
             <label class="form-label">Memory</label>
             <div class="input-group" style="max-width:220px;"><input class="form-control" min="128" type="number" value="' . esc($defaultInfo['run']['maxMem']) . '" name="maxMem"><span class="input-group-text">MB</span></div>

@@ -3,7 +3,7 @@ require '../../../localfiles/global.php';
 
 html::fullhead("mcservers","All Servers",'style.css?v=4');
 
-echo '<script src="script.v4.js"></script>';
+echo '<script src="script.v6.js"></script>';
 
 $serverStates = customAction("mcservers", "getManagerStates", [true]);
 $nodes = customAction("mcservers", "listNodes", []);
@@ -46,13 +46,13 @@ foreach($nodes as $pc){
     foreach($servers as $id => $info){
         $id = (string) $id;
         $name = isset($info['name']) && $info['name'] !== "" ? (string) $info['name'] : "Server " . $id;
-        $type = isset($info['type']) ? ucfirst((string) $info['type']) : "Unknown";
+        $type = isset($info['type']) ? serverTypeName((string) $info['type']) : "Unknown";
         $version = isset($info['version']) ? (string) $info['version'] : "";
         $maxMem = isset($info['memory']) && is_numeric($info['memory']) ? (int) $info['memory'] : 0;
         echo '
             <div class="listCard serverCard" id="server' . esc($id) . '" data-id="' . esc($id) . '" data-name="' . esc($name) . '" data-maxmem="' . $maxMem . '">
                 <div class="d-flex align-items-start gap-2">
-                    <a class="serverName text-truncate" href="/mcservers/manager/?setPage=home&id=' . esc($id) . '">' . esc($name) . '</a>
+                    <a class="serverName text-truncate" href="' . esc(($info['state'] ?? "") === "installing" ? "/mcservers/manager/create/?creating=" . $id : "/mcservers/manager/?setPage=home&id=" . $id) . '">' . esc($name) . '</a>
                     <span class="badge text-bg-secondary ms-auto">' . esc($id) . '</span>
                 </div>
                 <div class="text-secondary small mb-2">' . esc(trim($type . " " . $version)) . '</div>
@@ -70,7 +70,15 @@ foreach($nodes as $pc){
     }
     echo '</section>';
 }
-echo '<script>listInit(' . jsString(array_map(fn($info) => (string) ($info['state'] ?? ""), $serverStates)) . ');</script>';
+// Deleted servers whose ids aren't given to new servers yet, filled in by showRetired().
+echo '
+    <section id="retiredSection" class="mt-4" hidden>
+        <h5>Deleted servers</h5>
+        <p class="text-secondary small">Their ids aren\'t given to new servers, so a new server doesn\'t take on their backups. An id can be freed once its backups are deleted.</p>
+        <div id="retiredList" class="serverGrid"></div>
+    </section>
+';
+echo '<script>listInit(' . jsString(array_map(fn($info) => (string) ($info['state'] ?? ""), $serverStates)) . '); showRetired();</script>';
 echo '</div>';
 
 html::fullend();

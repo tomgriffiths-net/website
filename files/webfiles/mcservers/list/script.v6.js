@@ -7,7 +7,9 @@ const stateLooks = {
     backup: {text: "Backing up", badge: "text-bg-info", button: "Backing up", buttonClass: "btn-outline-secondary", busy: true},
     unreachable: {text: "PC offline", badge: "text-bg-dark border border-secondary", button: "Start", buttonClass: "btn-outline-secondary", busy: true},
     moving: {text: "Moving", badge: "text-bg-info", button: "Moving...", buttonClass: "btn-outline-secondary", busy: true},
-    restoring: {text: "Restoring", badge: "text-bg-info", button: "Restoring...", buttonClass: "btn-outline-secondary", busy: true}
+    restoring: {text: "Restoring", badge: "text-bg-info", button: "Restoring...", buttonClass: "btn-outline-secondary", busy: true},
+    updating: {text: "Updating", badge: "text-bg-info", button: "Updating...", buttonClass: "btn-outline-secondary", busy: true},
+    installing: {text: "Installing", badge: "text-bg-info", button: "Installing...", buttonClass: "btn-outline-secondary", busy: true}
 };
 let listStates = {};
 let listMemory = {};
@@ -135,4 +137,108 @@ function showPcMemory(section, pc){
     section.querySelector('.memoryServersText').textContent = formatMB(pc.servers);
     section.querySelector('.memoryOtherText').textContent = formatMB(pc.other);
     section.querySelector('.memoryFreeText').textContent = formatMB(pc.available);
+}
+
+// Deleted servers, whose ids aren't given to new servers until they are freed (mcservers 1.39.0).
+function showRetired(){
+    fetch('/mcservers/api/?function=retired_servers&noid=true')
+        .then(response => response.json())
+        .then(result => {
+            const section = document.getElementById('retiredSection');
+            const holder = document.getElementById('retiredList');
+            if(!section || !result.success){
+                return;
+            }
+            holder.replaceChildren();
+            section.hidden = result.servers.length === 0;
+            for(let server of result.servers){
+                holder.appendChild(retiredCard(server));
+            }
+        })
+        .catch(() => {});
+}
+function retiredCard(server){
+    const card = document.createElement('div');
+    card.className = 'listCard serverCard';
+    card.id = 'retired' + server.id;
+    const top = document.createElement('div');
+    top.className = 'd-flex align-items-start gap-2';
+    const name = document.createElement('span');
+    name.className = 'serverName text-truncate text-secondary';
+    name.textContent = server.name || ('Server ' + server.id);
+    const badge = document.createElement('span');
+    badge.className = 'badge text-bg-secondary ms-auto';
+    badge.textContent = server.id;
+    top.append(name, badge);
+    const details = document.createElement('div');
+    details.className = 'text-secondary small mb-2';
+    const type = server.type === 'neoforge' ? 'NeoForge' : (server.type ? server.type.charAt(0).toUpperCase() + server.type.slice(1) : '');
+    details.textContent = [type, server.version].join(' ').trim() + (server.node ? ', on ' + server.node : '') + ', deleted ' + new Date(server.deletedAt * 1000).toLocaleDateString();
+    const row = document.createElement('div');
+    row.className = 'd-flex align-items-center gap-2 flex-wrap';
+    const info = document.createElement('span');
+    info.className = 'small';
+    const button = document.createElement('button');
+    button.className = 'btn btn-sm ms-auto';
+    const message = document.createElement('div');
+    message.className = 'small mt-2';
+    if(server.backups === null){
+        info.className += ' text-warning';
+        info.textContent = server.error || "Its PC can't be reached";
+        button.hidden = true;
+    }
+    else if(server.backups > 0){
+        info.textContent = server.backups + ' backup' + (server.backups === 1 ? '' : 's') + ' (' + formatMB(server.backupBytes / 1048576) + ')';
+        button.className += ' btn-outline-danger';
+        button.textContent = 'Delete backups';
+        button.onclick = () => retiredAction(server, 'retired_delete_backups', button, message, 'Click again to delete ' + (server.backups === 1 ? 'its backup' : 'all ' + server.backups + ' backups'));
+    }
+    else{
+        info.className += ' text-secondary';
+        info.textContent = 'No backups';
+        button.className += ' btn-outline-secondary';
+        button.textContent = 'Free id';
+        button.onclick = () => retiredAction(server, 'retired_free', button, message, 'Click again to let a new server have id ' + server.id);
+    }
+    row.append(info, button);
+    card.append(top, details, row, message);
+    return card;
+}
+// Asks for a second click, then does it and shows the list again.
+function retiredAction(server, action, button, message, confirmText){
+    if(!button.dataset.confirm){
+        button.dataset.confirm = '1';
+        const text = button.textContent;
+        button.textContent = 'Are you sure?';
+        message.className = 'small mt-2 text-warning';
+        message.textContent = confirmText;
+        setTimeout(() => {
+            if(button.isConnected && button.dataset.confirm){
+                delete button.dataset.confirm;
+                button.textContent = text;
+                message.textContent = '';
+            }
+        }, 5000);
+        return;
+    }
+    delete button.dataset.confirm;
+    button.disabled = true;
+    message.className = 'small mt-2 text-secondary';
+    message.textContent = action === 'retired_free' ? 'Freeing...' : 'Deleting...';
+    fetch('/mcservers/api/?function=' + action + '&noid=true', {method: 'POST', body: JSON.stringify({id: server.id})})
+        .then(response => response.json())
+        .then(result => {
+            if(!result.success){
+                button.disabled = false;
+                message.className = 'small mt-2 text-danger';
+                message.textContent = result.error || 'It failed';
+                return;
+            }
+            showRetired();
+        })
+        .catch(error => {
+            button.disabled = false;
+            message.className = 'small mt-2 text-danger';
+            message.textContent = 'It failed: ' + error;
+        });
 }

@@ -260,6 +260,12 @@ function jsString(mixed $value):string{
     $json = json_encode($value, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE);
     return $json === false ? '""' : $json;
 }
+/**
+ * A server type's name for showing, e.g. NeoForge for neoforge.
+ */
+function serverTypeName(string $type):string{
+    return ['neoforge' => "NeoForge", 'bungeecord' => "BungeeCord"][strtolower($type)] ?? ucfirst($type);
+}
 function runcommand(string $command):bool{
     return website_communicator_client::runcommand($command);
 }

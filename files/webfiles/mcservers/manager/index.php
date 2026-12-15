@@ -9,9 +9,17 @@ if(!website_mcservers::validateId($id)){
     html::loadurl("/mcservers/list/");
 }
 
+$serverInfo = website_mcservers::serverInfo($id);
+if(!is_array($serverInfo)){
+    // A server still being made in the background has its own page until it is ready.
+    $creation = customAction("mcservers", "creationStatus", [$id]);
+    if(is_array($creation) && in_array($creation['status'] ?? "", ["creating", "failed"], true)){
+        html::loadurl("/mcservers/manager/create/?creating=" . $id);
+    }
+}
+
 html::fullhead("mcservers","Edit Server","style.css?v=4");
 
-$serverInfo = website_mcservers::serverInfo($id);
 $serverDir = str_replace("\\", "/", (string) customAction("mcservers", "serverDir", [$id]));
 // Servers on another PC have their files there, the file viewer asks that PC.
 $serverNode = customAction("mcservers", "serverNode", [$id]);
@@ -22,7 +30,7 @@ $serverNode = is_string($serverNode) ? $serverNode : "";
 <div id="sidebar">
     <div id="sidebarHeader">
         <div id="sidebarServerName" class="text-truncate"><?php echo esc(is_array($serverInfo) && ($serverInfo['name'] ?? "") !== "" ? (string) $serverInfo['name'] : "Server " . $id); ?></div>
-        <div class="small text-secondary text-truncate"><?php echo esc("Server " . $id . (is_array($serverInfo) ? " · " . ucfirst((string) ($serverInfo['version']['type'] ?? "")) . " " . ($serverInfo['version']['version'] ?? "") : "")); ?></div>
+        <div class="small text-secondary text-truncate"><?php echo esc("Server " . $id . (is_array($serverInfo) ? " · " . serverTypeName((string) ($serverInfo['version']['type'] ?? "")) . " " . ($serverInfo['version']['version'] ?? "") : "")); ?></div>
         <?php if($serverNode !== ""){ echo '<div class="small text-secondary text-truncate"><i class="bi bi-pc-display"></i> On ' . esc($serverNode) . '</div>'; } ?>
         <?php if(!is_array($serverInfo)){ echo '<div class="small text-danger">' . ($serverNode !== "" ? esc($serverNode) . " can't be reached" : "This server couldn't be read") . '</div>'; } ?>
     </div>
@@ -100,7 +108,7 @@ $serverNode = is_string($serverNode) ? $serverNode : "";
 <div id="content">
 </div>
 
-<script src="script.v3.js"></script>
+<script src="script.v6.js"></script>
 
 <?php
 
