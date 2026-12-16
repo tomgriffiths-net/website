@@ -1866,9 +1866,14 @@ function pollUpdate(opening){
 let contentType = "mod";
 let contentLast = null;
 let contentAfterReload = null; // How an update went, shown once the page has been opened again.
+let contentDeleted = null; // A file deleted before any check, said once the page has been opened again.
 function contentInit(type){
     contentType = type;
     contentLast = null;
+    if(contentDeleted){
+        contentShowStatus("Deleted " + contentDeleted + ".", "success");
+        contentDeleted = null;
+    }
     if(contentAfterReload){
         let message = contentAfterReload;
         contentAfterReload = null;
@@ -1920,6 +1925,7 @@ function contentCheck(done){
 function contentShowChecked(result){
     let running = result.state !== "stopped";
     let updates = [];
+    let unstable = 0;
     for(let [file, entry] of Object.entries(result.files)){
         let row = contentRow(file);
         if(!row){
@@ -1968,12 +1974,22 @@ function contentShowChecked(result){
             updates.push(file);
         }
         else if(entry.latest){
-            version.textContent = installed + " · up to date";
+            version.textContent = installed + (entry.newer ? " · newest " + (entry.installed && entry.installed.type !== "release" ? entry.installed.type + " or release" : "release") : " · up to date");
             version.className = 'contentVersion small text-secondary';
         }
         else{
-            version.textContent = (installed ? installed + " · " : "") + "no version for this server on Modrinth";
+            version.textContent = (installed ? installed + " · " : "") + (entry.newer ? "no " + (entry.installed && entry.installed.type === "beta" ? "beta or release" : "release") + " for this server" : "no version for this server on Modrinth");
             version.className = 'contentVersion small text-secondary';
+        }
+        if(entry.newer){
+            // Less stable than what is installed, so only updated to when asked, not by Update all.
+            version.appendChild(makeElement('div', 'small text-info', "Newer " + entry.newer.type + ": " + entry.newer.number));
+            let newer = makeElement('button', 'btn btn-sm btn-outline-info ms-1', "Update to " + entry.newer.type);
+            newer.disabled = running;
+            newer.title = running ? "Stop the server to update" : "Updates to " + entry.newer.number + ", which is less stable than what is installed. It is then updated to " + entry.newer.type + " versions too.";
+            newer.onclick = () => contentUpdate([file], true);
+            action.appendChild(newer);
+            unstable++;
         }
     }
     let all = document.getElementById('contentUpdateAll');
@@ -1983,19 +1999,20 @@ function contentShowChecked(result){
     all.dataset.files = JSON.stringify(updates);
     let notLinked = Object.values(result.files).filter(entry => !entry.projectId).length;
     contentShowStatus((updates.length === 0 ? "Everything on Modrinth is up to date." : updates.length + (updates.length === 1 ? " update." : " updates.") + (running ? " Stop the server to update." : ""))
+        + (unstable > 0 ? " " + unstable + " " + (unstable === 1 ? "has a newer beta or alpha" : "have newer betas or alphas") + ", which Update all doesn't install." : "")
         + (notLinked > 0 ? " " + notLinked + " " + (notLinked === 1 ? "file isn't" : "files aren't") + " linked to Modrinth." : ""), updates.length > 0 && running ? "warning" : "");
 }
 function contentUpdateAll(){
     let all = document.getElementById('contentUpdateAll');
     contentUpdate(JSON.parse(all.dataset.files || "[]"));
 }
-function contentUpdate(files){
+function contentUpdate(files, newer=false){
     if(files.length === 0){
         return;
     }
-    document.querySelectorAll('#contentTable .contentAction button, #contentUpdateAll, #contentCheckButton').forEach(button => button.disabled = true);
+    document.querySelectorAll('#contentTable .contentAction button, #contentTable .contentDelete button, #contentUpdateAll, #contentCheckButton').forEach(button => button.disabled = true);
     contentShowStatus("Updating " + (files.length === 1 ? files[0] : files.length + " files") + "...", "");
-    contentPost('content_update', {files: files})
+    contentPost('content_update', newer ? {files: files, newer: true} : {files: files})
         .then(result => {
             let lines = [];
             for(let [file, done] of Object.entries(result.results || {})){
@@ -2006,6 +2023,30 @@ function contentUpdate(files){
             setContentPage(contentType === "mod" ? "mods" : contentType + "s");
         })
         .catch(error => contentShowStatus("Failed to contact the website: " + error, "danger"));
+}
+function contentDelete(button){
+    let file = button.closest('tr').dataset.file;
+    if(!confirm("Delete " + file + "?\n\nIt can only be got back from a backup.")){
+        return;
+    }
+    button.disabled = true;
+    contentShowStatus("Deleting " + file + "...", "");
+    contentPost('content_delete', {file: file})
+        .then(result => {
+            if(!result.success){
+                button.disabled = false;
+                contentShowStatus(result.error || "It couldn't be deleted", "danger");
+                return;
+            }
+            // The page again for the count, then the check again if there was one (see contentInit()).
+            contentAfterReload = contentLast ? {text: "Deleted " + file + ".", kind: "success"} : null;
+            contentDeleted = contentLast ? null : file;
+            setContentPage(contentType === "mod" ? "mods" : contentType + "s");
+        })
+        .catch(error => {
+            button.disabled = false;
+            contentShowStatus("Failed to contact the website: " + error, "danger");
+        });
 }
 function contentUnlink(file, button){
     button.disabled = true;
@@ -2082,4 +2123,189 @@ function contentLinkSearch(file){
             }
         })
         .catch(error => results.replaceChildren(makeElement('div', 'small text-danger', "Failed to contact the website: " + error)));
+}
+
+// Players page: who is online, from the server's own list command, asked for every 5 seconds while the page is open.
+let playersGeneration = 0;
+let playersData = null;
+let playersBusy = false;
+function playersPageInit(){
+    playersGeneration++;
+    playersData = null;
+    playersRefresh(playersGeneration);
+}
+function playersRefresh(generation){
+    if(generation !== playersGeneration || currentPage() !== "players" || !document.getElementById('playersPage')){
+        return;
+    }
+    fetch('/mcservers/api/?function=players&id=' + serverId)
+        .then(response => response.json())
+        .then(result => {
+            if(generation !== playersGeneration || !document.getElementById('playersPage')){
+                return;
+            }
+            // A table being clicked on isn't redrawn under the mouse, it is the next time.
+            if(!playersBusy){
+                playersShow(result);
+            }
+        })
+        .catch(error => playersShowStatus("Failed to contact the website: " + error, "danger"))
+        .finally(() => setTimeout(() => playersRefresh(generation), 5000));
+}
+function playersShowStatus(text, kind){
+    let status = document.getElementById('playersStatus');
+    if(!status){
+        return;
+    }
+    status.hidden = text === "";
+    status.className = 'mb-2 small' + (kind ? ' text-' + kind : '');
+    status.textContent = text;
+}
+function playersHead(name){
+    // Faces by name, as servers behind a proxy only see made-up offline UUIDs. Bedrock players (".Name") have no Java skin.
+    let head = makeElement('img', 'me-2 rounded-1');
+    head.width = 24;
+    head.height = 24;
+    head.loading = "lazy";
+    head.alt = "";
+    head.style.imageRendering = "pixelated";
+    head.style.background = "#444";
+    head.src = "https://mc-heads.net/avatar/" + encodeURIComponent(name.replace(/^[.*]/, "")) + "/24";
+    head.onerror = () => { head.removeAttribute('src'); head.onerror = null; };
+    return head;
+}
+function playersArmButton(button, text, armedText, action){
+    // A second click within 4 seconds does it, like deleting a backup.
+    button.onclick = () => {
+        if(button.dataset.armed){
+            delete button.dataset.armed;
+            action();
+            return;
+        }
+        button.dataset.armed = "1";
+        playersBusy = true;
+        button.textContent = armedText;
+        button.classList.add('active');
+        setTimeout(() => {
+            if(button.isConnected && button.dataset.armed){
+                delete button.dataset.armed;
+                button.textContent = text;
+                button.classList.remove('active');
+                playersBusy = false;
+            }
+        }, 4000);
+    };
+}
+function playersAction(func, data, button, doneText){
+    button.disabled = true;
+    playersBusy = true;
+    playersShowStatus("", "");
+    fetch('/mcservers/api/?function=' + func + '&id=' + serverId, {method: "POST", body: JSON.stringify(data)})
+        .then(response => response.json())
+        .then(result => {
+            playersBusy = false;
+            if(!result.success){
+                button.disabled = false;
+                playersShowStatus(result.error || "That didn't work", "danger");
+                return;
+            }
+            playersShowStatus(doneText, "success");
+            // The list again straight away, so a kicked player goes from it.
+            playersGeneration++;
+            setTimeout(() => playersRefresh(playersGeneration), func === "player_unwhitelist" ? 300 : 700);
+        })
+        .catch(error => {
+            playersBusy = false;
+            button.disabled = false;
+            playersShowStatus("Failed to contact the website: " + error, "danger");
+        });
+}
+function playersShow(result){
+    playersData = result;
+    let summary = document.getElementById('playersSummary');
+    let list = document.getElementById('playersList');
+    let updated = document.getElementById('playersUpdated');
+    list.replaceChildren();
+    updated.textContent = result.time ? "Updated " + result.time : "";
+    if(result.state !== undefined && result.state !== "online"){
+        summary.textContent = result.state === "starting"
+            ? "The server is starting, who is online is shown once it has."
+            : "The server isn't running. Start it from the Home page to see who is online.";
+        return;
+    }
+    if(!result.success){
+        summary.textContent = result.error || "Who is online couldn't be found out.";
+        return;
+    }
+    let players = result.players;
+    let count = result.online + (result.max !== null ? " of " + result.max : "") + " player" + (result.online === 1 && result.max === null ? "" : "s");
+    let whitelist = result.whitelist;
+    summary.textContent = (result.proxy ? count + " connected to the proxy." : count + " online.")
+        + (whitelist && !whitelist.enabled && players.length > 0 ? " The whitelist is off, so being on it makes no difference until it is turned on in Settings." : "")
+        + (result.proxy && players.length < result.online ? " " + (result.online - players.length) + " still connecting to a server." : "");
+    if(players.length === 0){
+        list.appendChild(makeElement('p', 'text-secondary', result.proxy ? "Nobody is connected to the proxy." : "Nobody is online."));
+        return;
+    }
+
+    let table = makeElement('table', 'table table-dark table-sm align-middle');
+    let head = makeElement('tr');
+    for(let title of ["Player", ...(result.proxy ? ["Server"] : []), ...(whitelist ? ["Whitelist"] : []), ""]){
+        head.appendChild(makeElement('th', '', title));
+    }
+    table.appendChild(makeElement('thead')).appendChild(head);
+    let body = makeElement('tbody');
+    for(let player of players){
+        let row = makeElement('tr');
+        row.dataset.player = player.name;
+        let nameCell = makeElement('td', 'text-nowrap');
+        nameCell.appendChild(playersHead(player.name));
+        nameCell.appendChild(makeElement('span', '', player.name));
+        if(player.uuid){
+            nameCell.title = player.uuid;
+        }
+        row.appendChild(nameCell);
+        if(result.proxy){
+            row.appendChild(makeElement('td', '', player.server || ""));
+        }
+        if(whitelist){
+            row.appendChild(makeElement('td', 'small ' + (player.whitelisted ? '' : 'text-secondary'), player.whitelisted ? "On the whitelist" : "Not on it"));
+        }
+        let buttons = makeElement('td', 'text-end text-nowrap');
+        if(result.canSend && result.servers.length > 0){
+            let group = makeElement('div', 'input-group input-group-sm d-inline-flex w-auto align-middle');
+            let select = makeElement('select', 'form-select form-select-sm playerSendServer');
+            for(let server of result.servers){
+                let option = makeElement('option', '', server);
+                option.value = server;
+                option.disabled = server === player.server;
+                select.appendChild(option);
+            }
+            select.value = result.servers.find(server => server !== player.server) || "";
+            select.onfocus = () => { playersBusy = true; };
+            select.onblur = () => { playersBusy = false; };
+            let send = makeElement('button', 'btn btn-sm btn-outline-light playerSendButton', "Send");
+            send.title = "Moves the player to another of the proxy's servers";
+            send.onclick = () => select.value && playersAction('player_send', {name: player.name, server: select.value}, send, "Sent " + player.name + " to " + select.value + ".");
+            group.appendChild(select);
+            group.appendChild(send);
+            buttons.appendChild(group);
+        }
+        if(whitelist && player.whitelisted && player.whitelistUuid){
+            let remove = makeElement('button', 'btn btn-sm btn-outline-warning ms-1 playerUnwhitelistButton', "Remove from whitelist");
+            remove.title = whitelist.enabled ? "They can't join again, and are kicked now if the whitelist is enforced" : "The whitelist is off, so this only matters once it is turned on";
+            playersArmButton(remove, "Remove from whitelist", "Really remove?", () => playersAction('player_unwhitelist', {name: player.name, uuid: player.whitelistUuid}, remove, "Removed " + player.name + " from the whitelist."));
+            buttons.appendChild(remove);
+        }
+        if(result.canKick){
+            let kick = makeElement('button', 'btn btn-sm btn-outline-danger ms-1 playerKickButton', "Kick");
+            kick.title = "Disconnects them, they can join again";
+            playersArmButton(kick, "Kick", "Really kick?", () => playersAction('player_kick', {name: player.name}, kick, "Kicked " + player.name + "."));
+            buttons.appendChild(kick);
+        }
+        row.appendChild(buttons);
+        body.appendChild(row);
+    }
+    table.appendChild(body);
+    list.appendChild(table);
 }

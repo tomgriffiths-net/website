@@ -38,6 +38,10 @@ $serverNode = is_string($serverNode) ? $serverNode : "";
         <img src="<?php echo $filesUrl; ?>/img/house.webp">
         <a>Home</a>
     </div>
+    <div data-page="players" onclick="setContentPage('players');">
+        <img src="<?php echo $filesUrl; ?>/img/players.svg">
+        <a>Players</a>
+    </div>
     <div data-page="settings" onclick="setContentPage('settings');">
         <img src="<?php echo $filesUrl; ?>/img/sliders.svg">
         <a>Settings</a>
@@ -108,7 +112,7 @@ $serverNode = is_string($serverNode) ? $serverNode : "";
 <div id="content">
 </div>
 
-<script src="script.v7.js"></script>
+<script src="script.v9.js"></script>
 
 <?php
 

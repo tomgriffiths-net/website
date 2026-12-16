@@ -572,6 +572,46 @@ elseif($f === "manager_page_backups"){
         <script>backupPageInit(' . jsString($overview) . ');</script>
     ';
 }
+elseif($f === "manager_page_players"){
+    // Who is online, asked for only while this page is open (see playersPageInit()).
+    echo '
+        <div id="playersPage">
+            <div class="d-flex align-items-center mb-1">
+                <h4 class="mb-0 me-auto">Players</h4>
+                <span id="playersUpdated" class="small text-secondary"></span>
+            </div>
+            <p id="playersSummary" class="text-secondary">Asking the server who is online...</p>
+            <div id="playersStatus" class="mb-2" hidden></div>
+            <div id="playersList"></div>
+        </div>
+        <script>playersPageInit();</script>
+    ';
+}
+elseif($f === "players"){
+    $result = website_mcservers::manage($id, "players");
+    echo json_encode(is_array($result) ? $result : ['success' => false, 'error' => "Failed to contact the server manager, or mcservers is older than 1.41.0"]);
+}
+elseif($f === "player_kick" || $f === "player_send" || $f === "player_unwhitelist"){
+    $data = json_decode((string) file_get_contents('php://input'), true);
+    if(!is_array($data) || !is_string($data['name'] ?? null)){
+        echo json_encode(['success' => false, 'error' => "No player was chosen"]);
+        exit;
+    }
+    if($f === "player_kick"){
+        $result = website_mcservers::manage($id, "kickPlayer", ['name' => $data['name'], 'reason' => (string) ($data['reason'] ?? "")]);
+    }
+    elseif($f === "player_send"){
+        $result = website_mcservers::manage($id, "sendPlayer", ['name' => $data['name'], 'server' => (string) ($data['server'] ?? "")]);
+    }
+    else{
+        if(!is_string($data['uuid'] ?? null)){
+            echo json_encode(['success' => false, 'error' => "That player isn't on the whitelist"]);
+            exit;
+        }
+        $result = website_mcservers::manage($id, "whitelistSet", ['remove' => [$data['uuid']]]);
+    }
+    echo json_encode(is_array($result) ? $result : ['success' => false, 'error' => "Failed to contact the server manager, or mcservers is older than 1.41.0"]);
+}
 elseif($f === "backup_delete" || $f === "backup_storage"){
     // Deleting a backup, or making it online-only or kept on the PC when it is in OneDrive.
     $data = json_decode((string) file_get_contents('php://input'), true);
@@ -1057,7 +1097,7 @@ elseif($f === "modrinthContentSearch"){
     else{
         $loader = $serverInfo['version']['type'];
     }
-    $results = runFunctionWithArgs("modrinth_api::search", [(string) ($_GET['query'] ?? ""), $loader, $serverInfo['version']['version'], $type, !($type === "resourcepack" || $type === "datapack")]);
+    $results = runFunctionWithArgs("modrinth_api::search", [(string) ($_GET['query'] ?? ""), $loader, contentGameVersion($serverInfo), $type, !($type === "resourcepack" || $type === "datapack")]);
     if(!is_array($results) || !isset($results['results']) || !is_array($results['results'])){
         echo '<div class="text-danger">Failed to search Modrinth.</div>';
         exit;
@@ -1102,7 +1142,7 @@ elseif($f === "modrinthContentLoadResultVersions"){
     else{
         $loader = $serverInfo['version']['type'];
     }
-    $results = runFunctionWithArgs("modrinth_api::listProjectVersions", [(string) ($_GET['projectId'] ?? ""), $serverInfo['version']['version'], $loader]);
+    $results = runFunctionWithArgs("modrinth_api::listProjectVersions", [(string) ($_GET['projectId'] ?? ""), contentGameVersion($serverInfo), $loader]);
     
     if(is_array($results) && !empty($results)){
         $resultsTotal = count($results);
@@ -1147,20 +1187,24 @@ elseif($f === "content_updates"){
     $result['state'] = is_array($states) ? (string) ($states[$id]['state'] ?? "unknown") : "unknown";
     echo json_encode($result);
 }
-elseif($f === "content_update" || $f === "content_link" || $f === "content_unlink"){
+elseif($f === "content_update" || $f === "content_link" || $f === "content_unlink" || $f === "content_delete"){
     $data = json_decode((string) file_get_contents('php://input'), true);
     $type = is_array($data) ? (string) ($data['type'] ?? "") : "";
     if($f === "content_update"){
         $files = is_array($data) && is_array($data['files'] ?? null) ? array_values(array_filter($data['files'], 'is_string')) : [];
-        $result = customAction("mcservers", "updateContent", [$id, $type, $files]);
+        // newer: to the newer, less stable, versions (mcservers 1.40.2), only sent when asked so older versions still update.
+        $result = customAction("mcservers", "updateContent", ($data['newer'] ?? false) === true ? [$id, $type, $files, true] : [$id, $type, $files]);
     }
     elseif($f === "content_link"){
         $result = customAction("mcservers", "linkContent", [$id, $type, (string) ($data['file'] ?? ""), (string) ($data['projectId'] ?? "")]);
     }
+    elseif($f === "content_delete"){
+        $result = customAction("mcservers", "deleteContent", [$id, $type, (string) ($data['file'] ?? "")]);
+    }
     else{
         $result = customAction("mcservers", "unlinkContent", [$id, $type, (string) ($data['file'] ?? "")]);
     }
-    echo json_encode(is_array($result) ? $result : ['success' => false, 'error' => "Failed to contact the server manager, or mcservers is older than 1.40.0"]);
+    echo json_encode(is_array($result) ? $result : ['success' => false, 'error' => "Failed to contact the server manager, or mcservers is older than " . ($f === "content_delete" ? "1.40.2" : "1.40.0")]);
 }
 elseif($f === "content_link_search"){
     // Modrinth projects to link a file added by hand to.
@@ -1171,7 +1215,7 @@ elseif($f === "content_link_search"){
         exit;
     }
     $loader = $type === "datapack" ? "datapack" : $serverInfo['version']['type'];
-    $results = runFunctionWithArgs("modrinth_api::search", [(string) ($_GET['query'] ?? ""), $loader, $serverInfo['version']['version'], $type, $type !== "datapack", 10]);
+    $results = runFunctionWithArgs("modrinth_api::search", [(string) ($_GET['query'] ?? ""), $loader, contentGameVersion($serverInfo), $type, $type !== "datapack", 10]);
     echo json_encode(is_array($results) && is_array($results['results'] ?? null) ? ['success' => true, 'results' => $results['results']] : ['success' => false, 'error' => "Modrinth couldn't be searched"]);
 }
 elseif($f === "modrinthContentApply"){
@@ -1238,6 +1282,13 @@ function timeAgo(string $date):string{
     }
     return "today";
 }
+/**
+ * The Minecraft version to look for a server's content on Modrinth with, or false for any: proxies (Velocity, Waterfall) have their
+ * own version, and their plugins list the Minecraft versions they let players join with. The same as mcservers::contentGameVersion().
+ */
+function contentGameVersion(array $serverInfo):string|false{
+    return in_array($serverInfo['version']['type'] ?? "", ["velocity", "waterfall", "bungeecord"], true) ? false : (string) ($serverInfo['version']['version'] ?? "");
+}
 function contentPage(string $type, string $plural, string $singular, $contents):string{
     // Mods, plugins and datapacks can be checked for updates on Modrinth (mcservers 1.40.0), resource packs are a link in server.properties.
     $updatable = in_array($type, ["mod", "plugin", "datapack"], true);
@@ -1255,7 +1306,7 @@ function contentPage(string $type, string $plural, string $singular, $contents):
     if(!is_array($contents)){
         return $html . '<div class="alert alert-danger">The ' . strtolower($plural) . ' couldn\'t be listed.</div></div>';
     }
-    $html .= '<p class="text-secondary">' . count($contents) . ' ' . strtolower(count($contents) === 1 ? $singular : $plural) . '. To remove one, delete its file in Files.'
+    $html .= '<p class="text-secondary">' . count($contents) . ' ' . strtolower(count($contents) === 1 ? $singular : $plural) . '.' . ($updatable ? '' : ' To remove one, delete its file in Files.')
         . ($updatable ? ' Check for updates also finds which of those added by hand are on Modrinth, others can be linked to their Modrinth project to be updated.' : '') . '</p>';
     if($updatable){
         $html .= '<div id="contentStatus" class="mb-2" hidden></div><div id="contentLinkPanel" class="mcsCard mb-3" hidden></div>';
@@ -1263,12 +1314,12 @@ function contentPage(string $type, string $plural, string $singular, $contents):
     if($contents === []){
         return $html . '</div>';
     }
-    $html .= '<table class="table table-dark table-sm align-middle" id="contentTable"><thead><tr><th>File</th><th>From</th>' . ($updatable ? '<th>Version</th><th></th>' : '') . '</tr></thead><tbody>';
+    $html .= '<table class="table table-dark table-sm align-middle" id="contentTable"><thead><tr><th>File</th><th>From</th>' . ($updatable ? '<th>Version</th><th></th><th></th>' : '') . '</tr></thead><tbody>';
     foreach($contents as $fileName => $fileData){
         $projectId = is_array($fileData) && is_string($fileData['projectId'] ?? null) ? $fileData['projectId'] : null;
         $html .= '<tr data-file="' . esc((string) $fileName) . '"><td class="text-break">' . esc((string) $fileName) . '</td><td class="contentFrom">'
             . ($projectId !== null ? '<a class="link-light" target="_blank" rel="noopener" href="https://modrinth.com/project/' . esc(rawurlencode($projectId)) . '">Modrinth <i class="bi bi-box-arrow-up-right small"></i></a>' : '<span class="text-secondary">Added by hand</span>')
-            . '</td>' . ($updatable ? '<td class="contentVersion text-secondary small"></td><td class="contentAction text-end"></td>' : '') . '</tr>';
+            . '</td>' . ($updatable ? '<td class="contentVersion text-secondary small"></td><td class="contentAction text-end"></td><td class="contentDelete text-end" style="width: 1%;"><button class="btn btn-sm btn-outline-danger" title="Delete" onclick="contentDelete(this);"><i class="bi bi-trash"></i></button></td>' : '') . '</tr>';
     }
     return $html . '</tbody></table></div>' . ($updatable ? '<script>contentInit(' . jsString($type) . ');</script>' : '');
 }
