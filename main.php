@@ -678,11 +678,19 @@ class website{
         }
 
         $wanted = self::communicator2Settings();
+        // The name the site's calls are made under (which deebee whitelists check, for one) can be changed in the file and is kept.
+        $name = $websettings['communicator2']['name'] ?? null;
+        if(is_string($name) && trim($name) !== ""){
+            $wanted['name'] = $name;
+        }
+
         if(($websettings['communicator2'] ?? null) === $wanted && !isset($websettings['communicator'])){
             return true;
         }
+
         $websettings['communicator2'] = $wanted;
         unset($websettings['communicator']);
+        
         if(!json::writeFile($file, $websettings, true)){
             mklog(2, 'Failed to save the communicator2 settings into ' . $file);
             return false;

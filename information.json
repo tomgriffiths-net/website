@@ -1,6 +1,6 @@
 {
     "id": "website",
-    "version": "3.0.0",
+    "version": "3.0.1",
     "author": "tom",
     "name": "Website",
     "dependencies": [
@@ -30,5 +30,5 @@
         "fedora"
     ],
     "architectures": [],
-    "description": "Talks to PHP-CLI through communicator2 instead of the old communicator: the hoster runs in communicator2_server, pages use a kept-open connection, PHP-CLI functions are run with website.callFunction (no code is run any more), the home page's numbers are asked for all at once, and a site's communicator2 settings are written when it is made, updated or started. Needs mcservers 2.0.0 for the Minecraft pages, and cloudflare_api 2.1.0 for its DNS buttons"
+    "description": "Fixed communicator2 name not being editable in localdata/settings.json"
 }
