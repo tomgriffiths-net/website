@@ -19,9 +19,9 @@ if($f === "filesList"){
         exit;
     }
     if(!isset($_GET['path']) || empty($_GET['path'])){
-        $cliCwd = runfunction('getcwd()');
+        $cliCwd = runFunctionWithArgs('getcwd');
         if(!is_string($cliCwd)){
-            echo "Failed to contact communicator";
+            echo "Failed to contact communicator2";
             exit;
         }
         $_GET['path'] = $cliCwd;
@@ -38,8 +38,8 @@ if($f === "filesList"){
     ';
 
     $nodeRead = $fileNode !== "" ? customAction("mcservers", "nodeFiles", [$fileNode, "read", (string) $_GET['path']]) : null;
-    if($fileNode !== "" ? (is_array($nodeRead) && $nodeRead['isFile']) : runfunction("is_file(base64_decode('" . base64_encode($_GET['path']) . "'))")){
-        $contents = $fileNode !== "" ? $nodeRead['contents'] : runfunction("file_get_contents(base64_decode('" . base64_encode($_GET['path']) . "'))");
+    if($fileNode !== "" ? (is_array($nodeRead) && $nodeRead['isFile']) : runFunctionWithArgs("is_file", [(string) $_GET['path']])){
+        $contents = $fileNode !== "" ? $nodeRead['contents'] : runFunctionWithArgs("file_get_contents", [(string) $_GET['path']]);
         if(!is_string($contents)){
             echo '
                 <p style="position:absolute; top:10%; left:50%; transform:translateX(-50%);">Failed to get contents for file ' . esc($_GET['path']) . '</p>
@@ -53,7 +53,7 @@ if($f === "filesList"){
         ';
     }
     else{
-        $files = $fileNode !== "" ? customAction("mcservers", "nodeFiles", [$fileNode, "list", (string) $_GET['path']]) : runfunction("website::listFiles(base64_decode('" . base64_encode($_GET['path']) . "'))");
+        $files = $fileNode !== "" ? customAction("mcservers", "nodeFiles", [$fileNode, "list", (string) $_GET['path']]) : runFunctionWithArgs("website::listFiles", [(string) $_GET['path']]);
         if(!is_array($files)){
             echo '
                 <p style="position:absolute; top:10%; left:50%; transform:translateX(-50%);">Failed to list files for ' . esc($_GET['path']) . '</p>
@@ -105,7 +105,7 @@ elseif($f === "filesListSave"){
         exit;
     }
 
-    $saved = $fileNode !== "" ? customAction("mcservers", "nodeFiles", [$fileNode, "write", (string) $_GET['file'], $contents]) : runfunction("file_put_contents(base64_decode('" . base64_encode($_GET['file']) . "'), base64_decode('" . base64_encode($contents) . "'))");
+    $saved = $fileNode !== "" ? customAction("mcservers", "nodeFiles", [$fileNode, "write", (string) $_GET['file'], $contents]) : runFunctionWithArgs("file_put_contents", [(string) $_GET['file'], $contents]);
     if(!$saved){
         echo 'alert("Failed");';
         exit;

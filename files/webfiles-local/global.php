@@ -15,8 +15,8 @@ if(!$skipAuth){
     startup::ensureLogin($useruid);
 }
 
-if(!website_communicator::getName() || !website_communicator::getPasswordEncoded()){
-    echo "Communicator credentials error";
+if(!is_string($globalSettings['communicator2']['key'] ?? null) || !is_string($globalSettings['communicator2']['protocol'] ?? null)){
+    echo "The website's communicator2 settings are missing, run \"website update " . (int) ($globalSettings['site-index'] ?? 1) . "\" in PHP-CLI";
     exit;
 }
 
@@ -229,14 +229,10 @@ function settingEvalString(string $settingName):string|false{
 
     return $settingCodeString;
 }
-function runfunction(string $function):mixed{
-    return website_communicator_client::runfunction($function);
-}
 /**
- * Runs a PHP-CLI function with arguments, without putting the argument values into code (they are passed encoded),
- * so nothing in them, e.g. quotes from a URL, can change what runs.
+ * Runs a PHP-CLI function with arguments, through the website package's website.callFunction (only allowed from this PC).
  *
- * @param string $function A function or static method name, e.g. "mcservers::serverTypeInfo".
+ * @param string $function A function or static method name, e.g. "mcservers::serverTypeInfo" or "is_file".
  * @param array $args The arguments, in order.
  * @return mixed What the function returned, or false on failure.
  */
@@ -244,7 +240,27 @@ function runFunctionWithArgs(string $function, array $args=[]):mixed{
     if(!preg_match('/^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)?$/', $function)){
         return false;
     }
-    return runfunction($function . "(...unserialize(base64_decode('" . base64_encode(serialize(array_values($args))) . "')))");
+    $result = website_communicator2::call("website.callFunction", [$function, array_values($args)], error: $error);
+    return $error !== null ? false : $result;
+}
+/**
+ * Runs several PHP-CLI functions at once (see runFunctionWithArgs()), which is quicker than one after another.
+ *
+ * @param array $calls Any keys => [function, args].
+ * @return array The same keys => what each function returned, or false for one that failed.
+ */
+function runFunctionsWithArgs(array $calls):array{
+    $requests = [];
+    foreach($calls as $index => [$function, $args]){
+        $requests[$index] = ["website.callFunction", [(string) $function, array_values($args ?? [])]];
+    }
+    $results = website_communicator2::callMany($requests, $errors);
+    foreach($results as $index => $result){
+        if(($errors[$index] ?? null) !== null){
+            $results[$index] = false;
+        }
+    }
+    return $results;
 }
 /**
  * Makes text safe to put in a page, as an element's text or inside an attribute's quotes.
@@ -267,10 +283,16 @@ function serverTypeName(string $type):string{
     return ['neoforge' => "NeoForge", 'bungeecord' => "BungeeCord"][strtolower($type)] ?? ucfirst($type);
 }
 function runcommand(string $command):bool{
-    return website_communicator_client::runcommand($command);
+    return website_communicator2::runCommand($command) === true;
 }
+/**
+ * Runs a package's communicator2 call, <package>.<action>, on this PC's communicator2_server.
+ *
+ * @return mixed What it returned, or false if it failed (the reason is logged).
+ */
 function customAction(string $package, string $action, array $args=[]):mixed{
-    return website_communicator_client::customAction($package, $action, $args);
+    $result = website_communicator2::call($package . "." . $action, $args, timeout: 900, error: $error);
+    return $error !== null ? false : $result;
 }
 class html{
     public static function fullend(string|false $scriptLink=false){
@@ -559,247 +581,274 @@ class html{
     }
 }
 
-class website_communicator{
-    // Settings
-    public static function getName():string|bool{
-        global $globalSettings;
-        if(isset($globalSettings['communicator']['name'])){
-            return $globalSettings['communicator']['name'];
-        }
-        return false;
-    }
-    public static function getPasswordEncoded():string|bool{
-        global $globalSettings;
-        if(isset($globalSettings['communicator']['password'])){
-            return $globalSettings['communicator']['password'];
-        }
-        return false;
-    }
-    public static function verifyPassword(string $password):bool{
-        return ($password === self::getPasswordEncoded());
-    }
-    // Data
-    public static function send($stream, string $data):bool{
-        if(!is_resource($stream)){
-            return false;
-        }
-        $dataLength = strlen($data); //int is 19 digits
-        if(fwrite($stream,$dataLength,20) !== false){
-            if(fread($stream,2) === "OK"){
+/**
+ * Calls PHP-CLI's communicator2_server from the website, the same way communicator2::call() and communicator2::callMany() do in PHP-CLI,
+ * with the same arguments in the same order, so code can move between them unchanged:
+ *
+ *   $coins = website_communicator2::call("deebee.get", ["default", "users/tom/coins"], error: $error);
+ *   $results = website_communicator2::callMany(['coins' => ["deebee.get", ["default", "users/tom/coins"]], ...], $errors);
+ *
+ * Nothing here throws: on failure a function logs a warning with mklog(), returns null, and puts the reason in $error.
+ *
+ * Settings, in $globalSettings['communicator2']:
+ *   'protocol'   (required) The full path of PHP-CLI's packages/communicator2/protocol.php, loaded the first time a page needs it.
+ *   'key'        (required) The communicator2 key as hex: "key" under "communicator2" in PHP-CLI's settings.json.
+ *   'name'       What the website calls itself to the server. Default "PHP-CLI_Website".
+ *   'ip', 'port' Where calls go when they don't say. Default 127.0.0.1 and 8090.
+ *   'persistent' Keep connections open from one page to the next, so most calls skip connecting and the handshake. Default true.
+ *                Persistent connections aren't encrypted (the next page couldn't carry on the encryption), which is fine for this PC;
+ *                set it to false to talk to a PC whose server requires encryption.
+ */
+class website_communicator2{
+    /** @var array<string, communicator2_connection> Connections used by this page, by address, port and key. */
+    private static array $connections = [];
 
-                $totalSent = 0;
-                while($totalSent < $dataLength){
-                    $sent = fwrite($stream, substr($data, $totalSent));
-                    if(!$sent){
-                        echo "Failed to write any bytes to stream\n";
-                        return false;
-                    }
-                    $totalSent += $sent;
-                }
+    /**
+     * Runs a call and returns what it returned.
+     *
+     * @param array $args The call's arguments: a list for positional ones, or names => values for named ones.
+     * @param string|null $ip The PC, or null for the one in the settings (normally this one).
+     * @param int|null $port Null for the one in the settings.
+     * @param string|null $key That PC's key (64 hex characters), or null for the one in the settings.
+     * @param string|null $error Set to why it failed, or null if it worked.
+     * @param float|null $timeout Seconds to wait for the answer: null for 120, 0 for no limit. A call that runs out of time isn't tried again.
+     * @return mixed What the call returned, or null if it failed (check $error to tell a failure from a call that returns null).
+     */
+    public static function call(string $call, array $args=[], ?string $ip=null, ?int $port=null, ?string $key=null, ?string &$error=null, ?float $timeout=null):mixed{
+        $error = null;
+        $target = self::target($ip, $port, $key, $error);
+        if($target === null){
+            return self::failed($call, $error);
+        }
+        [$ip, $port, $key, $id] = $target;
 
-                if(fread($stream,2) === "OK"){
-                    return true;
+        for($attempt = 1; $attempt <= 2; $attempt++){
+            $conn = null;
+            $reused = false;
+            try{
+                [$conn, $reused] = self::connection($id, $ip, $port, $key, $timeout);
+                return $conn->call($call, $args);
+            }
+            catch(communicator2_timeout $e){
+                // The answer may still come later, so this connection can't be used again.
+                self::drop($id);
+                $error = $e->getMessage();
+                break;
+            }
+            catch(communicator2_closed $e){
+                self::drop($id);
+                $error = $e->getMessage();
+                // A connection kept from earlier that turned out to be closed before any of the answer arrived (the server restarted, say)
+                // is tried once more on a new one. Nothing can have run, so the call can't run twice.
+                if(!$reused || $conn === null || $conn->replyBytes > 0){
+                    break;
                 }
             }
+            catch(Throwable $e){
+                $error = $e->getMessage();
+                // An error the server sent back leaves the connection fine, anything else might not have.
+                if(!($e instanceof communicator2_exception) || $conn === null || !$conn->isIdle()){
+                    self::drop($id);
+                }
+                break;
+            }
         }
-        return false;
+        return self::failed($call . " on " . $ip . ":" . $port, $error);
     }
-    public static function receive($stream):string|bool{
-        if(!is_resource($stream)){
-            return false;
+
+    /**
+     * Runs many calls at once and returns all their results: calls to the same PC go down one connection without waiting
+     * for each answer, and calls to different PCs are sent to all of them before any answers are read.
+     *
+     * @param array $calls Any keys => [call, args, ip, port, key]. Everything after the call is optional, with the same defaults as call().
+     * @param array|null $errors Set to the same keys => why that call failed, or null for each one that worked.
+     * @param float|null $timeout Seconds to wait for each PC's answers: null for 120, 0 for no limit.
+     * @return array The same keys, in the same order => what each call returned (null for one that failed). One failing doesn't stop the others.
+     */
+    public static function callMany(array $calls, ?array &$errors=null, ?float $timeout=null):array{
+        $results = array_fill_keys(array_keys($calls), null);
+        $errors = array_fill_keys(array_keys($calls), null);
+        $names = [];
+
+        $groups = [];
+        foreach($calls as $index => $entry){
+            if(!is_array($entry) || !is_string($entry[0] ?? null) || !is_array($entry[1] ?? []) || !is_string($entry[2] ?? "") || !is_int($entry[3] ?? 0)){
+                $errors[$index] = "each call must be [call, args, ip, port, key]";
+                continue;
+            }
+            $target = self::target($entry[2] ?? null, $entry[3] ?? null, $entry[4] ?? null, $errors[$index]);
+            if($target === null){
+                continue;
+            }
+            [$ip, $port, $key, $id] = $target;
+            $names[$index] = $entry[0] . " on " . $ip . ":" . $port;
+            $groups[$id] ??= ['ip' => $ip, 'port' => $port, 'key' => $key, 'calls' => []];
+            $groups[$id]['calls'][$index] = [$entry[0], $entry[1] ?? []];
         }
-        $responseLength = fread($stream,20);
-        if($responseLength !== false){
-            fwrite($stream,"OK",2);
-            $responseLength = intval($responseLength);
-            if($responseLength > 0){
-                $response = "";
-                while(strlen($response) < $responseLength){
-                    $read = fread($stream,8192);
-                    if($read !== false){
-                        $response .= $read;
+
+        // Send to every PC before reading any answers, so they all work at the same time.
+        $sent = [];
+        foreach($groups as $id => $group){
+            $sent[$id] = self::sendGroup($id, $group, $timeout);
+        }
+
+        foreach($sent as $id => $sending){
+            for($attempt = 1; $attempt <= 2; $attempt++){
+                if(is_string($sending)){
+                    foreach($groups[$id]['calls'] as $index => $call){
+                        $errors[$index] = $sending;
+                    }
+                    break;
+                }
+                [$conn, $ids, $reused] = $sending;
+                $responses = [];
+                try{
+                    $conn->collectCalls($ids, $responses);
+                }
+                catch(Throwable $e){
+                    self::drop($id);
+                    // As with call(): a kept connection that was closed before any answer came is tried once more.
+                    if($e instanceof communicator2_closed && $reused && $responses === [] && $conn->replyBytes === 0 && $attempt === 1){
+                        $sending = self::sendGroup($id, $groups[$id], $timeout);
+                        continue;
+                    }
+                    foreach($ids as $index => $requestId){
+                        if(!isset($responses[$index])){
+                            $errors[$index] = $e->getMessage();
+                        }
+                    }
+                }
+                foreach($responses as $index => $response){
+                    if(!empty($response['ok'])){
+                        $results[$index] = $response['result'] ?? null;
                     }
                     else{
-                        break;
+                        $errors[$index] = (string) ($response['error'] ?? "the call failed without saying why");
                     }
                 }
-                
-                fwrite($stream,"OK",2);
-                return $response;
-                
-            }
-        }
-        return false;
-    }
-    public static function sendData($stream, mixed $data, bool $auth=true):bool{
-        if(!is_resource($stream)){
-            return false;
-        }
-
-        $message['name'] = self::getName();
-        if(!is_string($message['name'])){
-            return false;
-        }
-
-        if($auth){
-            $message['password'] = self::getPasswordEncoded();
-            if(!is_string($message['password'])){
-                return false;
+                break;
             }
         }
 
-        $message['time'] = time();
-        $message['data'] = $data;
-
-        $message = json_encode($message);
-        if(!is_string($message)){
-            return false;
-        }
-
-        $message = base64_encode($message);
-
-        return self::send($stream, $message);
-    }
-    public static function receiveData($stream, bool $auth=true):mixed{
-        if(!is_resource($stream)){
-            return false;
-        }
-
-        $message = self::receive($stream);
-        if(!is_string($message)){
-            return false;
-        }
-
-        $message = base64_decode($message);
-        if(!is_string($message)){
-            return false;
-        }
-
-        $message = json_decode($message, true);
-        if(!is_array($message)){
-            return false;
-        }
-
-        if(!isset($message['name']) || !is_string($message['name'])){
-            return false;
-        }
-
-        if($auth){
-            if(!isset($message['password']) || !is_string($message['password'])){
-                return false;
-            }
-            if(!self::verifyPassword($message['password'])){
-                return false;
+        foreach($errors as $index => $error){
+            if($error !== null){
+                self::failed($names[$index] ?? "call " . $index, $error);
             }
         }
-
-        if(!isset($message['data'])){
-            return false;
-        }
-
-        return $message['data'];
+        return $results;
     }
-    // Actions
-    public static function close($stream):bool{
-        return @fclose($stream);
+
+    /**
+     * Runs a PHP-CLI command on a PC, like typing it there. The server only allows this from its own PC unless its settings say otherwise.
+     *
+     * @return bool|string|null Whether it worked (or what it printed, with $returnOutput), or null if it couldn't be run.
+     */
+    public static function runCommand(string $line, bool $returnOutput=false, ?string $ip=null, ?int $port=null, ?string $key=null, ?string &$error=null, ?float $timeout=null):bool|string|null{
+        return self::call($returnOutput ? "cli.commandOutput" : "cli.command", [$line], $ip, $port, $key, $error, $timeout);
     }
-    public static function connect(string $ip, int $port, float|false $timeout, &$socketErrorCode, &$socketErrorString):mixed{
-        if($timeout === false){
-            $timeout = null;
-        }
-        return @stream_socket_client("tcp://$ip:$port", $socketErrorCode, $socketErrorString, $timeout);
+
+    /**
+     * Runs a piece of PHP on a PC and returns its value, like the old runfunction(). The server's cli.eval is turned off
+     * unless its disabledCalls setting is changed, and only allowed from its own PC: a package's handler is the better way.
+     */
+    public static function runFunction(string $code, ?string $ip=null, ?int $port=null, ?string $key=null, ?string &$error=null, ?float $timeout=null):mixed{
+        return self::call("cli.eval", [$code], $ip, $port, $key, $error, $timeout);
     }
-}
-class website_communicator_client{
-    public static function runfunction(string $function, bool $returnErrorString=false):mixed{
 
-        $result = self::run('127.0.0.1', 8080, array("type"=>"function_string","payload"=>$function));
-
-        if($result["success"]){
-            return $result["result"];
-        }
-
-        if(isset($result['error']) && is_string($result['error'])){
-            if($returnErrorString){
-                return $result['error'];
+    /** @return array|string [connection, request ids, whether the connection was kept from earlier], or why it couldn't be sent. */
+    private static function sendGroup(string $id, array $group, ?float $timeout):array|string{
+        for($attempt = 1; $attempt <= 2; $attempt++){
+            $conn = null;
+            $reused = false;
+            try{
+                [$conn, $reused] = self::connection($id, $group['ip'], $group['port'], $group['key'], $timeout);
+                return [$conn, $conn->sendCalls($group['calls']), $reused];
+            }
+            catch(Throwable $e){
+                self::drop($id);
+                if(!($e instanceof communicator2_closed) || !$reused){
+                    return $e->getMessage();
+                }
             }
         }
-
-        return false;
+        return "couldn't send to " . $group['ip'] . ":" . $group['port'];
     }
-    public static function runcommand(string $command, bool $returnOutput=false):bool|string{
-        $result = self::run('127.0.0.1', 8080, array("type"=>"command","payload"=>$command));
 
-        if($returnOutput){
-            if(is_string($result['result'])){
-                return $result['result'];
+    /**
+     * This page's connection to a PC, or a new one. With persistent connections, a new one may really be the one an earlier page
+     * left open, which then needs no handshake.
+     *
+     * @return array [communicator2_connection, whether it was kept from earlier]
+     */
+    private static function connection(string $id, string $ip, int $port, string $key, ?float $timeout):array{
+        $conn = self::$connections[$id] ?? null;
+        if($conn !== null && !$conn->isIdle()){
+            // Something is waiting on a connection that should be quiet, or it was closed: don't use it.
+            self::drop($id);
+            $conn = null;
+        }
+        $reused = $conn !== null;
+        if($conn === null){
+            $settings = self::settings();
+            $persistent = ($settings['persistent'] ?? true) !== false;
+            $name = is_string($settings['name'] ?? null) && $settings['name'] !== "" ? $settings['name'] : "PHP-CLI_Website";
+            $conn = new communicator2_connection($ip, $port, $key, $name, $persistent, 5.0, !$persistent, $timeout);
+            $reused = $conn->reused;
+            self::$connections[$id] = $conn;
+        }
+        $conn->setTimeout($timeout);
+        return [$conn, $reused];
+    }
+
+    /**
+     * Fills in the defaults from the settings and loads protocol.php.
+     *
+     * @return array|null [ip, port, key as bytes, connection id], or null with $error set.
+     */
+    private static function target(?string $ip, ?int $port, ?string $key, ?string &$error):?array{
+        $settings = self::settings();
+        if(!class_exists('communicator2_connection', false)){
+            $path = $settings['protocol'] ?? null;
+            if(!is_string($path) || !is_file($path)){
+                $error = "communicator2's protocol.php wasn't found: set 'protocol' in the website's communicator2 settings to its full path";
+                return null;
             }
-            else{
-                return "";
-            }
+            require_once $path;
         }
-
-        return $result["success"];
+        $ip ??= is_string($settings['ip'] ?? null) ? $settings['ip'] : "127.0.0.1";
+        $port ??= is_int($settings['port'] ?? null) ? $settings['port'] : 8090;
+        $key ??= is_string($settings['key'] ?? null) ? $settings['key'] : "";
+        if(strlen($key) === 64 && ctype_xdigit($key)){
+            $key = (string) hex2bin($key);
+        }
+        if(strlen($key) !== 32){
+            $error = "no usable key: set 'key' in the website's communicator2 settings to the 64 hex characters of PHP-CLI's communicator2 key";
+            return null;
+        }
+        return [$ip, $port, $key, $ip . ":" . $port . ":" . md5($key)];
     }
-    public static function customAction(string $package, string $action, array $args=[]):mixed{
-        $result = self::run("127.0.0.1", 8080, [
-            "type" => "custom",
-            "payload" => [
-                'package' => $package,
-                'action' => $action,
-                'args' => $args
-            ]
-        ]);
 
-        if($result["success"]){
-            return $result["result"];
-        }
-
-        return false;
+    private static function settings():array{
+        global $globalSettings;
+        return is_array($globalSettings['communicator2'] ?? null) ? $globalSettings['communicator2'] : [];
     }
-    public static function run(string $ip, int $port, array $data, float|false $timeout=false):array{
 
-        $data['version'] = 4;
-
-        $socket = website_communicator::connect($ip, $port, $timeout, $socketError, $socketErrorString);
-
-        if($socket === false){
-            return [
-                "success" => false,
-                "error" => "Unable to connect to " . $ip . ":" . $port
-            ];
+    private static function drop(string $id):void{
+        if(isset(self::$connections[$id])){
+            self::$connections[$id]->close();
+            unset(self::$connections[$id]);
         }
-        
-        $result = self::execute($socket, $data);
-
-        @website_communicator::close($socket);
-
-        return $result;
     }
-    private static function execute($socket, array $data):array{
 
-        if(!isset($data['type'])){
-            return ["success"=>false, "error"=>"Type not set"];
+    private static function failed(string $what, ?string $error):null{
+        $message = "Couldn't run " . $what . ": " . ($error ?? "unknown error");
+        if(function_exists('mklog')){
+            mklog(2, $message);
         }
-
-        if(!isset($data['payload'])){
-            return ["success"=>false, "error"=>"Payload not set"];
+        else{
+            error_log($message);
         }
-
-        if(!website_communicator::sendData($socket, $data, true)){
-            return ["success"=>false, "error"=>"Error sending data"];
-        }
-
-        $result = website_communicator::receiveData($socket, true);
-        if(!is_array($result)){
-            return ["success"=>false, "error"=>"Error receiving data"];
-        }
-
-        if(!isset($result['success']) || !isset($result['result'])){
-            return ["success"=>false, "error"=>"Received incomplete data"];
-        }
-
-        return $result;
+        return null;
     }
 }
 class website_json{
@@ -858,7 +907,7 @@ class website_mcservers{
         return $valid;
     }
     public static function serverInfo(string $id):array|false{
-        return website_communicator_client::customAction("mcservers", "serverInfo", [$id]);
+        return customAction("mcservers", "serverInfo", [$id]);
     }
     public static function manageSuccess(string $id, string $action, mixed $extra=null):bool{
         $result = self::manage($id, $action, $extra);
@@ -874,7 +923,7 @@ class website_mcservers{
             return false;
         }
 
-        return website_communicator_client::customAction("mcservers", "manage", [$id, $action, $extra]);
+        return customAction("mcservers", "manage", [$id, $action, $extra]);
     }
 }
 class website_website{
@@ -890,11 +939,7 @@ class website_website{
             }
         }
 
-        $action = base64_encode(serialize($action));
-        $sites = base64_encode(serialize($sites));
-        $servers = base64_encode(serialize($servers));
-
-        $response = website_communicator_client::runfunction('website::hoster_run(unserialize(base64_decode(\''.$action.'\')), unserialize(base64_decode(\''.$sites.'\')), unserialize(base64_decode(\''.$servers.'\')))');
+        $response = customAction("website", "hosterRun", [$action, $sites, $servers]);
 
         if(!is_array($response)){
             return false;

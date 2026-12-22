@@ -106,9 +106,9 @@ function clearNodeForm(){
     name.value = "";
     name.disabled = false;
     document.getElementById('nodeAddress').value = "";
-    document.getElementById('nodePort').value = "8080";
+    document.getElementById('nodePort').value = "8090";
     document.getElementById('nodePassword').value = "";
-    document.getElementById('nodePasswordHelp').textContent = "The password set in PHP-CLI on that PC.";
+    document.getElementById('nodePasswordHelp').textContent = "The password set with \"communicator2 password\" in PHP-CLI on that PC. Only a key worked out from it is saved.";
     document.getElementById('nodeCancelButton').hidden = true;
 }
 function saveNode(){

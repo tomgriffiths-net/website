@@ -25,13 +25,13 @@ html::fullhead("mcservers", "Nodes", "style.css");
                     </div>
                     <div class="col-4">
                         <label class="form-label" for="nodePort">Port</label>
-                        <input type="number" class="form-control" id="nodePort" value="8080" min="1" max="65535">
+                        <input type="number" class="form-control" id="nodePort" value="8090" min="1" max="65535">
                     </div>
                 </div>
                 <div class="mb-3">
-                    <label class="form-label" for="nodePassword">Its communicator password</label>
+                    <label class="form-label" for="nodePassword">Its communicator2 password</label>
                     <input type="password" class="form-control" id="nodePassword" autocomplete="new-password">
-                    <div class="form-text" id="nodePasswordHelp">The password set in PHP-CLI on that PC.</div>
+                    <div class="form-text" id="nodePasswordHelp">The password set with "communicator2 password" in PHP-CLI on that PC. Only a key worked out from it is saved.</div>
                 </div>
                 <button class="btn btn-success" id="nodeSaveButton" onclick="saveNode();">Connect and save</button>
                 <button class="btn btn-outline-secondary ms-1" id="nodeCancelButton" onclick="clearNodeForm();" hidden>Cancel</button>
@@ -42,12 +42,12 @@ html::fullhead("mcservers", "Nodes", "style.css");
             <div class="nodeCard">
                 <h5>Setting up a PC</h5>
                 <ol class="text-secondary small mb-0">
-                    <li>Install PHP-CLI with the mcservers and communicator_server packages (mcservers 1.33.0 and communicator_server 1.19.2 or newer, on this PC too, for moving servers between PCs).</li>
-                    <li>Start its communicator_server, on port 8080 unless you change it, and let that port through its firewall from this PC.</li>
-                    <li>Add it here with its address and communicator password. Its servers can't use ids that servers on another PC already use.</li>
+                    <li>Install PHP-CLI with the mcservers and communicator2_server packages (mcservers 2.0.0 or newer, the same on every PC), and set its password with "communicator2 password".</li>
+                    <li>Start its communicator2_server, on port 8090 unless you change it, and let that port through its firewall from this PC.</li>
+                    <li>Add it here with its address and communicator2 password. Its servers can't use ids that servers on another PC already use.</li>
                     <li>For a proxy on one PC to send players to servers on another, use the address the PC has on your home network, such as 192.168.1.20, and let the servers' ports through that PC's firewall. Don't forward those ports on your router, only the proxy's.</li>
                 </ol>
-                <p class="text-secondary small mt-2 mb-0">The communicator doesn't encrypt what it sends, passwords included, so keep the PCs on your home network or connect them with a VPN.</p>
+                <p class="text-secondary small mt-2 mb-0">communicator2 encrypts what the PCs send each other (with PHP's sodium extension) and never sends the password itself.</p>
             </div>
         </div>
     </div>

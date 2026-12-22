@@ -6,9 +6,7 @@ class website{
 
     public static function init():void{
         $defaultSettings = [
-            'autoStartSites'  => [],
-            'communicatorPort' => 8080,
-            'communicatorIP'   => '127.0.0.1'
+            'autoStartSites'  => []
         ];
 
         foreach($defaultSettings as $settingName => $settingValue){
@@ -137,7 +135,7 @@ class website{
         $websettings['tempdir'] = is_string($tempdir) ? $tempdir : self::path($cwd, 'temp', 'websites', (string) $siteId);
         $websettings['php-exec-path'] = PHP_BINARY;
         $websettings['cli-root'] = $cwd;
-        $websettings['communicator'] = ['name'=>'PHP-CLI_Website', 'password'=>communicator::getPasswordEncoded(), 'port'=>settings::read('communicatorPort'), 'ip'=>settings::read('communicatorIP')];
+        $websettings['communicator2'] = self::communicator2Settings();
         $websettings['password'] = password_hash($password, PASSWORD_DEFAULT);
 
         if(!json::writeFile(self::path($dir, 'localdata', 'settings.json'), $websettings, true)){
@@ -177,13 +175,13 @@ class website{
         return $siteId;
     }
     /**
-     * Tells communicator to start a site.
+     * Tells the hoster in communicator2_server to start a site.
      */
     public static function startSite(int $siteId):bool{
         return self::sendCommandBool('startSite', [$siteId]);
     }
     /**
-     * Tells communicator to stop a site.
+     * Tells the hoster in communicator2_server to stop a site.
      */
     public static function stopSite(int $siteId):bool{
         return self::sendCommandBool('stopSite', [$siteId]);
@@ -198,7 +196,7 @@ class website{
             return false;
         }
 
-        echo "\n  Communicator may have to be restarted if it contains outdated code.\n\n";
+        echo "\n  communicator2_server may have to be restarted if it contains outdated code.\n\n";
 
         mklog(1, 'Copying site files for site ' . $siteId);
         if(!self::copyFiles($settings['path'], $settings['filesdir'], true)){
@@ -206,7 +204,7 @@ class website{
             return false;
         }
 
-        return self::setSettingsFileLocation($settings['path']);
+        return self::setSettingsFileLocation($settings['path']) && self::syncSiteSettings($settings['path']);
     }
     /**
      * Stops and deletes a site from the settings, its files are kept.
@@ -241,9 +239,9 @@ class website{
     }
     //Hoster
     /**
-     * Sends a command to the website hoster in communicator.
+     * Sends a command to the website hoster in communicator2_server.
      *
-     * @return array|false ['success'=>bool, 'error'=>string, 'data'=>array], or false if communicator could not be reached.
+     * @return array|false ['success'=>bool, 'error'=>string, 'data'=>array], or false if communicator2_server could not be reached.
      */
     public static function sendCommand(string $action, array $sites=[], array $servers=[]):array|false{
         foreach([$sites, $servers] as $list){
@@ -259,14 +257,7 @@ class website{
             }
         }
 
-        $communicatorIp = settings::read('communicatorIP');
-        $communicatorPort = settings::read('communicatorPort');
-        if(!is_string($communicatorIp) || !is_int($communicatorPort)){
-            mklog(2, 'Failed to get hoster connection info');
-            return false;
-        }
-
-        $response = communicator_client::runfunction('website::hoster_run(' . var_export($action, true) . ', ' . var_export($sites, true) . ', ' . var_export($servers, true) . ')', $communicatorIp, $communicatorPort);
+        $response = communicator2::call("website.hosterRun", [$action, $sites, $servers]);
 
         if(!is_array($response)){
             return false;
@@ -275,7 +266,7 @@ class website{
         return $response;
     }
     /**
-     * Sends a command to the website hoster in communicator.
+     * Sends a command to the website hoster in communicator2_server.
      *
      * @return boolean Whether it succeeded, errors are logged.
      */
@@ -295,7 +286,7 @@ class website{
     }
     public static function hoster_startAutostarts():bool{
         if(!self::calledByCommunicatorServer()){
-            mklog(1, 'You cannot call the hoster_startAutostarts outside of communicator_server');
+            mklog(1, 'You cannot call the hoster_startAutostarts outside of communicator2_server');
             return false;
         }
 
@@ -325,7 +316,7 @@ class website{
     }
     public static function hoster_checkStuff():void{
         if(!self::calledByCommunicatorServer()){
-            mklog(1, 'You cannot call the hoster_checkStuff outside of communicator_server');
+            mklog(1, 'You cannot call the hoster_checkStuff outside of communicator2_server');
             return;
         }
 
@@ -346,8 +337,8 @@ class website{
         ];
 
         if(!self::calledByCommunicatorServer()){
-            mklog(1, 'You cannot call the hoster_run outside of communicator_server');
-            $response['error'] = 'You cannot call the hoster_run outside of communicator_server';
+            mklog(1, 'You cannot call the hoster_run outside of communicator2_server');
+            $response['error'] = 'You cannot call the hoster_run outside of communicator2_server';
             return $response;
         }
 
@@ -503,7 +494,7 @@ class website{
         ];
     }
     private static function hoster_startApacheServer(int $apacheId, array &$response):bool{
-        // Already running, e.g. left running when communicator last stopped.
+        // Already running, e.g. left running when communicator2_server last stopped.
         if(apachemgr::isRunning($apacheId)){
             self::$apacheServers[$apacheId] = true;
             return true;
@@ -631,6 +622,10 @@ class website{
             $response['error'] = 'The specified site has no servers';
             return false;
         }
+        // Its pages need this PC's communicator2 key, which changes with the password.
+        if(is_string($siteData['path'] ?? null)){
+            self::syncSiteSettings($siteData['path']);
+        }
 
         $return = true;
         foreach($siteData['servers'] as $server){
@@ -646,11 +641,70 @@ class website{
         return $return;
     }
     /**
-     * The hoster's functions may only run inside communicator_server, as that is the process that keeps the servers.
+     * The hoster's functions may only run inside communicator2_server, as that is the process that keeps the servers.
      */
     private static function calledByCommunicatorServer():bool{
-        $backtrace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 4);
-        return isset($backtrace[3]['class']) && $backtrace[3]['class'] === "communicator_server";
+        return class_exists('communicator2_server', false) && communicator2_server::isServing();
+    }
+    /**
+     * What a site's pages need to reach this PC's communicator2_server: where protocol.php is, the key, and the port.
+     */
+    private static function communicator2Settings():array{
+        $protocol = dirname((string) (new ReflectionClass('communicator2'))->getFileName()) . DIRECTORY_SEPARATOR . "protocol.php";
+        return [
+            'protocol' => $protocol,
+            'key' => bin2hex(communicator2::key()),
+            'ip' => "127.0.0.1",
+            'port' => class_exists('communicator2_server') ? communicator2_server::port() : 8090,
+            'name' => "PHP-CLI_Website",
+            'persistent' => true
+        ];
+    }
+    /**
+     * Puts the communicator2 settings in a site's settings file (localdata/settings.json), and takes out the old communicator's.
+     */
+    private static function syncSiteSettings(string $siteDir):bool{
+        $file = self::path($siteDir, 'localdata', 'settings.json');
+        // A site made separately (with its own config) may not have one: it gets one with just these.
+        if(!is_file($file)){
+            if(!is_dir(dirname($file)) && !@mkdir(dirname($file), 0755, true)){
+                mklog(2, 'Failed to make ' . dirname($file) . ' for the communicator2 settings');
+                return false;
+            }
+            $websettings = [];
+        }
+        else{
+            $websettings = json::readFile($file, false);
+        }
+
+        $wanted = self::communicator2Settings();
+        if(($websettings['communicator2'] ?? null) === $wanted && !isset($websettings['communicator'])){
+            return true;
+        }
+        $websettings['communicator2'] = $wanted;
+        unset($websettings['communicator']);
+        if(!json::writeFile($file, $websettings, true)){
+            mklog(2, 'Failed to save the communicator2 settings into ' . $file);
+            return false;
+        }
+        return true;
+    }
+    /**
+     * Runs a PHP-CLI function for the website's pages (website.callFunction, only from this PC), in place of the old communicator's
+     * runfunction, which ran code.
+     *
+     * @param string $function A function or static method, e.g. "pkgmgr::getLoadedPackages".
+     * @param array $args Its arguments, in order.
+     * @internal
+     */
+    public static function callFunction(mixed $function, mixed $args=[]):mixed{
+        if(!is_string($function) || preg_match('/^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)?$/', $function) !== 1 || !is_array($args)){
+            throw new InvalidArgumentException("website.callFunction needs a function name and a list of arguments");
+        }
+        if(!is_callable($function)){
+            throw new RuntimeException($function . " isn't there, is its package installed?");
+        }
+        return call_user_func_array($function, array_values($args));
     }
     //Queries
     /**
@@ -665,22 +719,26 @@ class website{
     public static function numberOfSites():int|false{
         return count(self::listSites());
     }
-    //Communicator things
-    public static function communicatorServerThingsToDo():array{
+    //communicator2_server
+    /**
+     * The hoster's jobs in communicator2_server.
+     * @internal
+     */
+    public static function communicator2Tasks():array{
         return [
-            [
-                "type" => "startup",
-                "function" => 'website::hoster_startAutostarts()'
-            ],
-            [
-                "type" => "repeat",
-                "interval" => 5,
-                "function" => 'website::hoster_checkStuff()'
-            ],
-            [
-                "type" => "shutdown",
-                "function" => 'website::hoster_run("exit", [], [])'
-            ],
+            ['type' => "startup", 'call' => fn() => self::hoster_startAutostarts()],
+            ['type' => "repeat", 'interval' => 5, 'call' => fn() => self::hoster_checkStuff()],
+            ['type' => "shutdown", 'call' => fn() => self::hoster_run("exit", [], [])],
+        ];
+    }
+    /**
+     * The calls the website package answers, as website.<name>, only from this PC.
+     * @internal
+     */
+    public static function communicator2Handlers():array{
+        return [
+            'hosterRun' => ['call' => fn(mixed $action, mixed $sites=[], mixed $servers=[]) => self::hoster_run($action, $sites, $servers), 'localOnly' => true],
+            'callFunction' => ['call' => fn(mixed $function, mixed $args=[]) => self::callFunction($function, $args), 'localOnly' => true],
         ];
     }
     //Website helpers

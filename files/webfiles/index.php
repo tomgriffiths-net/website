@@ -1,39 +1,30 @@
 <?php
 require '../localfiles/global.php';
 
-$packages = runfunction('pkgmgr::getLoadedPackages();');
+$packages = runFunctionWithArgs('pkgmgr::getLoadedPackages');
 
 html::fullhead("main","Home", 'style.css');
 
 echo '<div class="container" style="margin-top:30px;"><div class="row g-4 justify-content-center">';
 
+// Package => [label, function, whether to count what it returns], all asked for at once.
 $statCards = [
-    "count(apachemgr::listServers())"      => "Apache servers",
-    "conductor_server::numberOfJobs()"     => "Pending jobs",
-    "count(hyper_v::listVms())"            => "Virtual machines",
-    "count(mcservers::allServers())"       => "Minecraft servers",
-    "watchfolder::getActiveWatcherCount()" => "Active watchers",
-    "website::numberOfSites()"             => "Websites",
-    "pkgmgr-" . count($packages)           => "Packages installed"
+    "apachemgr"        => ["Apache servers", "apachemgr::listServers", true],
+    "conductor_server" => ["Pending jobs", "conductor_server::numberOfJobs", false],
+    "hyper_v"          => ["Virtual machines", "hyper_v::listVms", true],
+    "mcservers"        => ["Minecraft servers", "mcservers::allServers", true],
+    "watchfolder"      => ["Active watchers", "watchfolder::getActiveWatcherCount", false],
+    "website"          => ["Websites", "website::numberOfSites", false],
 ];
+$packages = is_array($packages) ? $packages : [];
+$statCards = array_intersect_key($statCards, $packages);
+$statValues = runFunctionsWithArgs(array_map(fn($card) => [$card[1], []], $statCards));
+$statCards["pkgmgr"] = ["Packages installed", null, false];
+$statValues["pkgmgr"] = count($packages);
 
-foreach($statCards as $function => $label){
-    if(strpos($function, ":")){
-        $offset = strpos(substr($function,0,7), "(");
-        if(is_int($offset)){$offset++;}
-
-        $package = substr($function, $offset, strpos($function, ":") - $offset);
-        if(!isset($packages[$package])){
-            continue;
-        }
-        $value = (int) runfunction($function);
-    }
-    else{
-        $dashPos = strpos($function, "-");
-
-        $package = substr($function, 0, $dashPos);
-        $value = (int) substr($function, $dashPos +1);
-    }
+foreach($statCards as $package => [$label, $function, $countIt]){
+    $value = $statValues[$package];
+    $value = $countIt ? (is_array($value) ? count($value) : 0) : (int) $value;
 
     echo '
         <div class="col-12 col-md-4 col-lg-2" onclick="window.location.href=\'/' . $package . '/\'">

@@ -1,7 +1,7 @@
 <?php
 require '../../localfiles/global.php';
 
-$packages = runfunction('pkgmgr::getLoadedPackages();');
+$packages = runFunctionWithArgs('pkgmgr::getLoadedPackages');
 
 html::fullhead("pkgmgr","Packages");
 

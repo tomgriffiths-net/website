@@ -18,7 +18,7 @@ if(isset($_GET['eventSearch'])){
         exit;
     }
 
-    $packages = runfunction('pkgmgr::getLoadedPackages()');
+    $packages = runFunctionWithArgs('pkgmgr::getLoadedPackages');
 
     //Search pages
     foreach([
@@ -41,7 +41,7 @@ if(isset($_GET['eventSearch'])){
     }
 
     if(isset($packages['apachemgr'])){
-        $servers = runfunction('apachemgr::listServers()');
+        $servers = runFunctionWithArgs('apachemgr::listServers');
         if(is_array($servers)){
             foreach($servers as $serverId => $serverData){
                 if($q == $serverId){
@@ -109,7 +109,7 @@ if(isset($_GET['eventSearch'])){
         }
     }
     if(isset($packages['watchfolder'])){
-        $watchers = runfunction('watchfolder::getWatcherSettings()');
+        $watchers = runFunctionWithArgs('watchfolder::getWatcherSettings');
 
         if(is_array($watchers)){
             foreach($watchers as $watcherName => $watcherData){
@@ -138,7 +138,7 @@ if(isset($_GET['eventSearch'])){
         }
     }
     if(isset($packages['website'])){
-        $sites = runfunction('website::listSites()');
+        $sites = runFunctionWithArgs('website::listSites');
 
         if(is_array($sites)){
             foreach($sites as $siteId => $siteData){
@@ -159,7 +159,7 @@ if(isset($_GET['eventSearch'])){
 
     //Hyper-v lookup is slow so is at the end
     if(isset($packages['hyper_v'])){
-        $vms = runfunction('hyper_v::listVms()');
+        $vms = runFunctionWithArgs('hyper_v::listVms');
         if(is_array($vms)){
             foreach($vms as $vm){
                 if(isset($vm['name']) && is_string($vm['name'])){
@@ -182,7 +182,7 @@ if(isset($_GET['eventSearch'])){
     //Search pkgmgr packages
     foreach($packages as $packageId => $packageVersion){
         if(strpos($packageId, $q) !== false){
-            $packageInfo = runfunction('pkgmgr::getPackageInfo("' . $packageId . '", false)');
+            $packageInfo = runFunctionWithArgs('pkgmgr::getPackageInfo', [(string) $packageId, false]);
             if(is_array($packageInfo)){
                 sendCard($packageInfo['name'], rtrim($packageId . ", v" . $packageVersion . ", by " . $packageInfo['author'] . ", " . $packageInfo['description'], ", "), "/pkgmgr/", false, true);
             }

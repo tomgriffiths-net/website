@@ -1,7 +1,7 @@
 <?php
 require '../../localfiles/global.php';
 
-$packages = runfunction('pkgmgr::getLoadedPackages();');
+$packages = runFunctionWithArgs('pkgmgr::getLoadedPackages');
 
 // Before any of the page is sent, or the redirect can't happen.
 if(!is_array($packages) || !isset($packages['conductor_server'])){
@@ -11,7 +11,7 @@ if(!is_array($packages) || !isset($packages['conductor_server'])){
 html::fullhead("conductor_server","Conductor Server");
 
 if(version_compare((string) $packages['conductor_server'], '10', '>=')){//v10 introduced getJobTimes
-    $jobTimes = runfunction('conductor_server::getJobTimes(5)');
+    $jobTimes = runFunctionWithArgs('conductor_server::getJobTimes', [5]);
     if(is_array($jobTimes)){
         echo '
             <div class="d-flex" style="width:calc(100% - 60px); height:50px; margin:10px; margin-left:30px; margin-right:30px; background-color:#444; border-radius:5px; align-items:center; justify-content:center; gap:5%; padding-top:6px;">
@@ -28,12 +28,12 @@ echo '<div style="margin-top:10px; margin-left:10px; display:flex; width:calc(10
 
 $loops = 0;
 foreach([
-    'Successful jobs:' => '\'$successful && $count < 20\', 0, true',
-    'Failed jobs:'     => '\'$failed && $count < 20\', 0, true',
-    'Processing jobs:' => '\'$processing && $count < 20\', 0, false',
-    'Pending jobs:'    => '\'!$taken && $count < 20\', 0, false'
-] as $colName => $colExp){
-    $results = runfunction('conductor_server::filterJobs(' . $colExp . ')');
+    'Successful jobs:' => ['$successful && $count < 20', 0, true],
+    'Failed jobs:'     => ['$failed && $count < 20', 0, true],
+    'Processing jobs:' => ['$processing && $count < 20', 0, false],
+    'Pending jobs:'    => ['!$taken && $count < 20', 0, false]
+] as $colName => $colArgs){
+    $results = runFunctionWithArgs('conductor_server::filterJobs', $colArgs);
     if(is_array($results)){
         if($loops === 0){
             $colName .= ' ' . $results['totals']['successful'];

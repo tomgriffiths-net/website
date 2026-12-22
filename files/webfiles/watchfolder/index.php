@@ -1,7 +1,7 @@
 <?php
 require '../../localfiles/global.php';
 
-$packages = runfunction('pkgmgr::getLoadedPackages();');
+$packages = runFunctionWithArgs('pkgmgr::getLoadedPackages');
 if(!isset($packages['watchfolder'])){
     html::loadurl("/");
 }

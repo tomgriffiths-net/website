@@ -48,7 +48,7 @@ elseif(isset($_GET['command'])){
 
 html::fullhead("website","Websites", "style.css");
 
-$sites = runfunction('website::listSites();');
+$sites = runFunctionWithArgs('website::listSites');
 if(!is_array($sites)){
     $sites = [];
     echo '<p>Failed to get the list of websites.</p>';
@@ -96,7 +96,7 @@ foreach($sites as $siteId => $siteData){
 
 echo '
     <br>
-    <h6>Communicator is running for this page to be visible.</h6>
+    <h6>communicator2_server is running for this page to be visible.</h6>
 ';
 
 html::fullend('script.js');

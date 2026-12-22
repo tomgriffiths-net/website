@@ -87,7 +87,7 @@ function hideFileViewer(){
     //document.getElementById('fileViewerCover').style.display = "none";
     currentBase = false;
 }
-// The PC the file viewer is showing, "" for the one running the website's communicator.
+// The PC the file viewer is showing, "" for the one running communicator2_server the website talks to.
 let fileViewerNode = "";
 function showFileViewer(path, node=""){
     fileViewerNode = node;
